@@ -1,0 +1,76 @@
+<!doctype html>
+<html lang="pt">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="theme-color" content="#111827" />
+    <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%23c7ff3d'/%3E%3Ctext x='32' y='44' text-anchor='middle' font-family='Arial' font-size='40' font-weight='900'%3ET%3C/text%3E%3C/svg%3E" />
+    <title>Tavernio — 1v1 rápido</title>
+    <link rel="stylesheet" href="/styles.css" />
+  </head>
+  <body>
+    <main class="shell">
+      <header class="topbar">
+        <button class="brand" id="brand" aria-label="Tavernio">TAVERNIO</button>
+        <div class="status" id="connectionStatus"><span></span> Online</div>
+      </header>
+
+      <section class="screen active" id="home">
+        <div class="hero">
+          <div class="eyebrow">1 CONTRA 1 · 3 RONDAS</div>
+          <h1>Encontra.<br /><em>Desafia.</em></h1>
+          <p>Joga contra um desconhecido em jogos aleatórios de 10 segundos.</p>
+        </div>
+        <div class="join-card">
+          <label for="name">O teu nome</label>
+          <div class="name-row">
+            <input id="name" maxlength="18" autocomplete="nickname" placeholder="Ex.: Pedro" />
+            <button class="primary" id="join">Procurar duelo</button>
+          </div>
+        </div>
+        <div class="feature-row">
+          <div><strong>3</strong><span>rondas</span></div>
+          <div><strong>~60s</strong><span>por partida</span></div>
+          <div><strong>1</strong><span>vencedor</span></div>
+        </div>
+      </section>
+
+      <section class="screen" id="queue">
+        <div class="queue-orbit">
+          <div class="orbit-ring"></div>
+          <div class="avatar">?</div>
+        </div>
+        <h2>À procura de oponente...</h2>
+        <p id="queueCopy">A preparar um duelo justo</p>
+        <button class="text-button" id="cancel">Cancelar</button>
+      </section>
+
+      <section class="screen" id="game">
+        <div class="match-head">
+          <div class="player"><span id="playerName">Tu</span><strong id="playerScore">0</strong></div>
+          <div class="round-label" id="roundLabel">Ronda 1/3</div>
+          <div class="player opponent"><strong id="opponentScore">0</strong><span id="opponentName">Oponente</span></div>
+        </div>
+        <div class="game-card">
+          <div class="game-kicker" id="gameKicker">Desafio</div>
+          <h2 id="gameTitle">Preparar</h2>
+          <div id="gameArea"></div>
+          <div class="waiting" id="waiting" hidden>A aguardar o outro jogador...</div>
+        </div>
+      </section>
+
+      <section class="screen" id="result">
+        <div class="result-card">
+          <div class="eyebrow" id="resultEyebrow">Partida terminada</div>
+          <h1 id="resultTitle">Venceste</h1>
+          <div class="final-score"><strong id="finalPlayer">0</strong><span>—</span><strong id="finalOpponent">0</strong></div>
+          <div class="rounds" id="roundResults"></div>
+          <button class="primary" id="share">Partilhar resultado</button>
+          <button class="secondary" id="again">Jogar outra vez</button>
+        </div>
+      </section>
+    </main>
+    <canvas id="confetti" aria-hidden="true"></canvas>
+    <script type="module" src="/app.js"></script>
+  </body>
+</html>

@@ -3,7 +3,7 @@ import { createRng } from './rng.js';
 
 // Picks `count` distinct games from the pool with a shared seed. Never picks two of the same category in a row,
 // so a match does not turn into three reaction tests.
-export function drawGames(seed, count = 3, pool = GAMES) {
+export function drawGames(seed, count = 3, pool = GAMES.filter((game) => game.implemented)) {
   const next = createRng(seed);
   const remaining = [...pool];
   const picked = [];
