@@ -1,9 +1,10 @@
 import http from 'node:http';
 import { readFile, stat } from 'node:fs/promises';
-import { extname, join } from 'node:path';
+import { extname, join, normalize } from 'node:path';
 import crypto from 'node:crypto';
 import { GAMES } from './src/games.js';
 import { drawGames } from './src/draw.js';
+import { botSubmission, createRound, decide, takeGuess } from './src/rounds.js';
 
 const PORT = Number(process.env.PORT || 3000);
 const PUBLIC_DIR = join(process.cwd(), 'public');
@@ -27,175 +28,252 @@ function json(res, status, body) {
   res.end(JSON.stringify(body));
 }
 
-async function body(req) {
+async function readBody(req) {
   let data = '';
   for await (const chunk of req) data += chunk;
   try { return JSON.parse(data || '{}'); } catch { return {}; }
 }
 
-function makeRound(game, matchSeed, roundIndex) {
-  const seed = (matchSeed + roundIndex * 7919) >>> 0;
-  const random = crypto.createHash('sha256').update(String(seed)).digest().readUInt32BE(0) / 0xffffffff;
-  const payload = { id: game.id, name: game.name, seconds: game.seconds };
-
-  if (game.id === 'blind-count') payload.targetMs = 3000 + Math.floor(random * 4001);
-  if (game.id === 'red-light') payload.delayMs = 1000 + Math.floor(random * 3000);
-  if (game.id === 'quick-quiz') {
-    const questions = [
-      { prompt: 'Qual é a capital de Portugal?', choices: ['Lisboa', 'Porto', 'Coimbra'], answer: 'Lisboa' },
-      { prompt: 'Quantos lados tem um hexágono?', choices: ['5', '6', '8'], answer: '6' },
-      { prompt: 'Qual é o maior oceano?', choices: ['Atlântico', 'Índico', 'Pacífico'], answer: 'Pacífico' },
-      { prompt: '2 + 2 × 3 = ?', choices: ['8', '12', '10'], answer: '8' },
-    ];
-    payload.question = questions[Math.floor(random * questions.length)];
-  }
-  if (game.id === 'spectrum') {
-    payload.left = 'Muito frio';
-    payload.right = 'Muito quente';
-    payload.word = ['Polo Norte', 'Gelado', 'Fogo', 'Praia', 'Chocolate quente'][Math.floor(random * 5)];
-  }
-  if (game.id === 'grid-memory') {
-    const size = 16;
-    const count = 5;
-    const cells = [];
-    let value = seed;
-    while (cells.length < count) {
-      value = (value * 1664525 + 1013904223) >>> 0;
-      const cell = value % size;
-      if (!cells.includes(cell)) cells.push(cell);
-    }
-    payload.cells = cells;
-  }
-  if (game.id === 'secret-sum') {
-    payload.a = 10 + Math.floor(random * 40);
-    payload.b = 10 + Math.floor(random * 40);
-  }
-  if (game.id === 'stop-on-target') payload.targetPercent = 35 + Math.floor(random * 31);
-  return payload;
+function delay(ms) {
+  return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
-function createMatch(playerA, playerB) {
+function current(match) {
+  return match.rounds[match.roundIndex] || null;
+}
+
+function createMatch(playerA, playerB, games) {
   const matchId = id('m_');
   const seed = crypto.randomBytes(4).readUInt32BE(0);
-  const games = drawGames(seed, 3);
+  const picked = games?.length ? games : drawGames(seed, 3);
   const match = {
     id: matchId,
-    seed,
     players: [playerA.id, playerB.id],
     roundIndex: 0,
-    rounds: games.map((game, index) => ({ game, payload: makeRound(game, seed, index), submissions: {}, resolved: null })),
+    phase: 'play',
+    revealUntil: 0,
+    rounds: picked.map((game, index) => createRound(game, (seed + index * 7919) >>> 0)),
     scores: { [playerA.id]: 0, [playerB.id]: 0 },
   };
   matches.set(matchId, match);
-  playerA.matchId = matchId;
-  playerB.matchId = matchId;
-  playerA.status = 'in_match';
-  playerB.status = 'in_match';
+  for (const player of [playerA, playerB]) {
+    clearTimeout(player.botTimer);
+    player.matchId = matchId;
+    player.status = 'in_match';
+  }
+  armRound(match);
   return match;
 }
 
+function armRound(match) {
+  const round = current(match);
+  if (!round) return;
+  round.deadline = Date.now() + round.view.seconds * 1000 + 1500;
+  for (const playerId of match.players) {
+    if (players.get(playerId)?.bot) scheduleBot(match, playerId, round);
+  }
+}
+
+function scheduleBot(match, botId, round) {
+  if (round.view.id === 'higher-lower') {
+    runBotGuesses(match, botId, round);
+    return;
+  }
+  setTimeout(() => {
+    if (current(match) !== round || match.phase !== 'play' || round.submissions[botId]) return;
+    round.submissions[botId] = botSubmission(round);
+    resolveIfReady(match);
+  }, 800 + Math.floor(Math.random() * 1100));
+}
+
+async function runBotGuesses(match, botId, round) {
+  let low = 1;
+  let high = 100;
+  const sloppy = Math.random() < 0.75;
+  while (current(match) === round && match.phase === 'play' && !round.submissions[botId]) {
+    await delay(420);
+    if (current(match) !== round || match.phase !== 'play' || round.submissions[botId]) return;
+    let guess = Math.floor((low + high) / 2);
+    if (sloppy && Math.random() < 0.45) guess = low + Math.floor(Math.random() * (high - low + 1));
+    guess = Math.max(1, Math.min(100, guess));
+    const result = takeGuess(round, botId, guess);
+    if (result.hint === 'higher') low = Math.min(high, guess + 1);
+    if (result.hint === 'lower') high = Math.max(low, guess - 1);
+    resolveIfReady(match);
+  }
+}
+
+function resolveIfReady(match) {
+  const round = current(match);
+  if (!round || round.result || match.phase !== 'play') return;
+  const [a, b] = match.players;
+  if (!round.submissions[a] || !round.submissions[b]) return;
+  const decision = decide(round, round.submissions[a], round.submissions[b], a, b);
+  round.result = decision;
+  if (decision.winnerId) match.scores[decision.winnerId] += 1;
+  match.phase = 'reveal';
+  match.revealUntil = Date.now() + 2800;
+}
+
+function advance(match) {
+  match.roundIndex += 1;
+  if (match.roundIndex >= match.rounds.length) {
+    match.phase = 'done';
+    return;
+  }
+  match.phase = 'play';
+  armRound(match);
+}
+
+function tick(match) {
+  if (!match || match.phase === 'done') return;
+  if (match.phase === 'reveal') {
+    if (Date.now() >= match.revealUntil) advance(match);
+    return;
+  }
+  const round = current(match);
+  if (!round?.deadline || Date.now() < round.deadline) return;
+  for (const playerId of match.players) {
+    if (!round.submissions[playerId]) round.submissions[playerId] = { miss: true };
+  }
+  resolveIfReady(match);
+}
+
+function historyFor(match, playerId, opponentId) {
+  return match.rounds.filter((round) => round.result).map((round) => ({
+    name: round.view.name,
+    outcome: round.result.winnerId == null ? 'tie' : round.result.winnerId === playerId ? 'you' : 'them',
+    yours: round.result.labels[playerId],
+    theirs: round.result.labels[opponentId],
+    target: round.result.targetLabel,
+  }));
+}
+
 function publicMatch(match, playerId) {
-  const round = match.rounds[match.roundIndex];
+  tick(match);
   const opponentId = match.players.find((entry) => entry !== playerId);
   const opponent = players.get(opponentId);
-  return {
-    id: match.id,
-    roundIndex: match.roundIndex,
-    roundCount: match.rounds.length,
-    round: round ? round.payload : null,
-    roundResult: match.rounds[match.roundIndex]?.resolved || match.lastResult,
+  const shared = {
     scores: match.scores,
     playerId,
     opponentName: opponent?.name || 'Oponente',
-    status: match.roundIndex >= match.rounds.length ? 'finished' : 'playing',
+    roundCount: match.rounds.length,
+    history: historyFor(match, playerId, opponentId),
+  };
+  if (match.phase === 'done') return { ...shared, status: 'finished' };
+
+  const round = current(match);
+  const base = { ...shared, roundIndex: match.roundIndex, status: match.phase };
+  if (match.phase === 'reveal' && round?.result) {
+    const outcome = round.result.winnerId == null ? 'tie' : round.result.winnerId === playerId ? 'you' : 'them';
+    return {
+      ...base,
+      reveal: {
+        game: round.view.name,
+        outcome,
+        yours: round.result.labels[playerId],
+        theirs: round.result.labels[opponentId],
+        target: round.result.targetLabel,
+      },
+    };
+  }
+  return {
+    ...base,
+    round: round?.view || null,
+    submitted: Boolean(round?.submissions[playerId]),
   };
 }
 
-function resolveRound(match) {
-  const round = match.rounds[match.roundIndex];
-  if (round.resolved) return;
-  const [a, b] = match.players;
-  const sa = round.submissions[a];
-  const sb = round.submissions[b];
-  if (!sa || !sb) return;
-
-  let aWon = false;
-  let bWon = false;
-  let detail = '';
-  const gameId = round.payload.id;
-
-  if (gameId === 'rock-paper-scissors') {
-    const beats = { rock: 'scissors', paper: 'rock', scissors: 'paper' };
-    aWon = beats[sa.choice] === sb.choice;
-    bWon = beats[sb.choice] === sa.choice;
-  } else if (['blind-count', 'red-light', 'stop-on-target', 'grid-memory', 'spectrum', 'color-ghost', 'secret-sum'].includes(gameId)) {
-    const distanceA = sa.score ?? Infinity;
-    const distanceB = sb.score ?? Infinity;
-    aWon = distanceA < distanceB;
-    bWon = distanceB < distanceA;
-  } else if (gameId === 'quick-quiz' || gameId === 'memory-pairs' || gameId === 'color-sequence') {
-    const valueA = sa.score ?? 0;
-    const valueB = sb.score ?? 0;
-    aWon = valueA > valueB;
-    bWon = valueB > valueA;
-  } else {
-    aWon = sa.score > sb.score;
-    bWon = sb.score > sa.score;
+function sweepQueue() {
+  const now = Date.now();
+  for (let i = queue.length - 1; i >= 0; i -= 1) {
+    const player = players.get(queue[i]);
+    if (!player || now - player.seen > 20000) queue.splice(i, 1);
   }
+}
 
-  if (aWon) match.scores[a]++;
-  if (bWon) match.scores[b]++;
-  if (!aWon && !bWon) detail = 'Empate';
-  else detail = aWon ? 'Jogador A vence' : 'Jogador B vence';
-  round.resolved = {
-    winnerId: aWon ? a : bWon ? b : null,
-    values: { [a]: sa, [b]: sb },
-    detail,
-  };
-  match.lastResult = round.resolved;
+function tryPair() {
+  sweepQueue();
+  if (queue.length < 2) return false;
+  const a = players.get(queue.shift());
+  const b = players.get(queue.shift());
+  if (!a || !b) return tryPair();
+  createMatch(a, b);
+  return true;
+}
 
-  setTimeout(() => {
-    if (!round.resolved) return;
-    match.roundIndex++;
-  }, 2500);
+function seatBot(player) {
+  if (player.matchId) return;
+  const index = queue.indexOf(player.id);
+  if (index !== -1) queue.splice(index, 1);
+  clearTimeout(player.botTimer);
+  const bot = { id: id('b_'), name: 'A casa', bot: true, seen: Date.now() };
+  players.set(bot.id, bot);
+  createMatch(player, bot, player.requested);
 }
 
 async function handleApi(req, res, pathname) {
   if (pathname === '/api/join' && req.method === 'POST') {
-    const data = await body(req);
+    const data = await readBody(req);
     const playerId = id('p_');
-    const name = String(data.name || 'Jogador').trim().slice(0, 18) || 'Jogador';
-    const player = { id: playerId, name, status: 'queue', matchId: null };
+    const name = String(data.name || 'Anónimo').trim().slice(0, 18) || 'Anónimo';
+    const requested = Array.isArray(data.games)
+      ? data.games.map((gameId) => GAMES.find((game) => game.id === gameId)).filter(Boolean).slice(0, 3)
+      : [];
+    const player = { id: playerId, name, status: 'queue', matchId: null, seen: Date.now(), requested };
     players.set(playerId, player);
-    queue.push(playerId);
-    if (queue.length >= 2) {
-      const a = players.get(queue.shift());
-      const b = players.get(queue.shift());
-      if (a && b) createMatch(a, b);
+    if (data.bot) seatBot(player);
+    else {
+      queue.push(playerId);
+      if (!tryPair()) player.botTimer = setTimeout(() => seatBot(player), 5000);
     }
     return json(res, 200, { playerId });
   }
 
+  if (pathname.startsWith('/api/leave/') && req.method === 'POST') {
+    const player = players.get(pathname.split('/').pop());
+    if (player && !player.matchId) {
+      clearTimeout(player.botTimer);
+      const index = queue.indexOf(player.id);
+      if (index !== -1) queue.splice(index, 1);
+    }
+    return json(res, 200, { ok: true });
+  }
+
   if (pathname.startsWith('/api/match/') && req.method === 'GET') {
-    const playerId = pathname.split('/').pop();
-    const player = players.get(playerId);
+    const player = players.get(pathname.split('/').pop());
     if (!player) return json(res, 404, { error: 'Jogador não encontrado' });
+    player.seen = Date.now();
     if (!player.matchId) return json(res, 200, { status: 'queue' });
     const match = matches.get(player.matchId);
-    return json(res, 200, publicMatch(match, playerId));
+    if (!match) return json(res, 404, { error: 'Partida não encontrada' });
+    return json(res, 200, publicMatch(match, player.id));
+  }
+
+  if (pathname.startsWith('/api/act/') && req.method === 'POST') {
+    const player = players.get(pathname.split('/').pop());
+    const match = player?.matchId ? matches.get(player.matchId) : null;
+    const round = match ? current(match) : null;
+    if (!round || match.phase !== 'play' || round.view.id !== 'higher-lower') {
+      return json(res, 409, { error: 'Ronda indisponível' });
+    }
+    const data = await readBody(req);
+    const result = takeGuess(round, player.id, data.guess);
+    if (result.error) return json(res, 400, result);
+    resolveIfReady(match);
+    return json(res, 200, result);
   }
 
   if (pathname.startsWith('/api/submit/') && req.method === 'POST') {
-    const playerId = pathname.split('/').pop();
-    const player = players.get(playerId);
-    if (!player?.matchId) return json(res, 404, { error: 'Partida não encontrada' });
-    const match = matches.get(player.matchId);
-    const round = match.rounds[match.roundIndex];
-    if (!round || round.submissions[playerId]) return json(res, 409, { error: 'Ronda já submetida' });
-    const data = await body(req);
-    round.submissions[playerId] = data;
-    resolveRound(match);
-    return json(res, 200, publicMatch(match, playerId));
+    const player = players.get(pathname.split('/').pop());
+    const match = player?.matchId ? matches.get(player.matchId) : null;
+    const round = match ? current(match) : null;
+    if (!round || match.phase !== 'play') return json(res, 404, { error: 'Partida não encontrada' });
+    if (round.view.id === 'higher-lower') return json(res, 409, { error: 'Usa as tentativas' });
+    if (round.submissions[player.id]) return json(res, 409, { error: 'Ronda já submetida' });
+    round.submissions[player.id] = await readBody(req);
+    resolveIfReady(match);
+    return json(res, 200, publicMatch(match, player.id));
   }
 
   if (pathname === '/api/health') return json(res, 200, { ok: true, players: players.size, matches: matches.size });
@@ -203,13 +281,18 @@ async function handleApi(req, res, pathname) {
 }
 
 async function serveStatic(pathname, res) {
-  const target = pathname === '/' ? join(PUBLIC_DIR, 'index.html') : join(PUBLIC_DIR, pathname);
-  if (!target.startsWith(PUBLIC_DIR)) return json(res, 403, { error: 'Forbidden' });
+  const relative = pathname === '/' ? 'index.html' : pathname.replace(/^\/+/, '');
+  const target = normalize(join(PUBLIC_DIR, relative));
+  const root = PUBLIC_DIR.endsWith('/') ? PUBLIC_DIR : `${PUBLIC_DIR}/`;
+  if (target !== PUBLIC_DIR && !target.startsWith(root)) return json(res, 403, { error: 'Forbidden' });
   try {
     const info = await stat(target);
     if (!info.isFile()) throw new Error('Not found');
     const content = await readFile(target);
-    res.writeHead(200, { 'Content-Type': mime[extname(target)] || 'application/octet-stream', 'Cache-Control': 'no-cache' });
+    res.writeHead(200, {
+      'Content-Type': mime[extname(target)] || 'application/octet-stream',
+      'Cache-Control': 'no-cache',
+    });
     res.end(content);
   } catch {
     json(res, 404, { error: 'Página não encontrada' });
@@ -222,6 +305,10 @@ const server = http.createServer(async (req, res) => {
   return serveStatic(url.pathname, res);
 });
 
+setInterval(() => {
+  for (const match of matches.values()) tick(match);
+}, 300);
+
 server.listen(PORT, '0.0.0.0', () => {
-  console.log(`Tavernio online em http://localhost:${PORT}`);
+  console.log(`Tavernio em http://localhost:${PORT}`);
 });

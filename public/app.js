@@ -1,42 +1,140 @@
 const $ = (selector) => document.querySelector(selector);
 const screens = [...document.querySelectorAll('.screen')];
+
 let playerId = null;
 let playerName = '';
 let polling = null;
-let lastRoundIndex = -1;
+let lastKey = '';
 let latestMatch = null;
-let roundSubmitted = false;
+let cleanups = [];
+let sent = false;
 
 function show(id) {
   screens.forEach((screen) => screen.classList.toggle('active', screen.id === id));
 }
 
+function el(tag, attrs = {}, ...children) {
+  const node = document.createElement(tag);
+  for (const [key, value] of Object.entries(attrs)) {
+    if (key === 'class') node.className = value;
+    else if (key.startsWith('on') && typeof value === 'function') node.addEventListener(key.slice(2), value);
+    else if (value != null) node.setAttribute(key, value);
+  }
+  for (const child of children.flat()) {
+    if (child == null || child === false) continue;
+    node.append(child.nodeType ? child : document.createTextNode(String(child)));
+  }
+  return node;
+}
+
 async function api(path, options = {}) {
-  const response = await fetch(path, { ...options, headers: { 'Content-Type': 'application/json', ...options.headers } });
-  if (!response.ok) throw new Error((await response.json()).error || 'Erro');
-  return response.json();
+  const response = await fetch(path, {
+    ...options,
+    headers: { 'Content-Type': 'application/json', ...(options.headers || {}) },
+  });
+  const data = await response.json().catch(() => ({}));
+  if (!response.ok) throw new Error(data.error || 'Erro');
+  return data;
 }
 
-function randomName() {
-  const words = ['Raposa', 'Cometa', 'Tigre', 'Ninja', 'Pirata', 'Fénix'];
-  return words[Math.floor(Math.random() * words.length)] + Math.floor(Math.random() * 90 + 10);
+function setStatus(text) {
+  $('#statusLine').textContent = text || '';
 }
 
-$('#name').value = randomName();
+function cleanup() {
+  for (const fn of cleanups) fn();
+  cleanups = [];
+}
 
-$('#join').addEventListener('click', join);
-$('#again').addEventListener('click', join);
-$('#brand').addEventListener('click', () => location.reload());
-$('#cancel').addEventListener('click', () => location.reload());
+function later(fn) {
+  cleanups.push(fn);
+}
 
-async function join() {
-  playerName = $('#name').value.trim() || randomName();
+function after(ms, alive, fn) {
+  const timer = setTimeout(() => {
+    if (alive()) fn();
+  }, ms);
+  later(() => clearTimeout(timer));
+}
+
+function bindKey(alive, fn) {
+  const handler = (event) => {
+    if (!alive() || event.target.matches('input, textarea')) return;
+    if (event.code !== 'Space' && event.code !== 'Enter') return;
+    event.preventDefault();
+    fn();
+  };
+  window.addEventListener('keydown', handler);
+  later(() => window.removeEventListener('keydown', handler));
+}
+
+function mountTimer(round, alive) {
+  if (round.id === 'blind-count') return;
+  const bar = el('div', { class: 'timebar' }, el('span'));
+  const fill = bar.firstChild;
+  const start = performance.now();
+  const limit = round.seconds * 1000;
+  const timer = setInterval(() => {
+    if (!alive()) {
+      clearInterval(timer);
+      return;
+    }
+    const progress = Math.min(1, (performance.now() - start) / limit);
+    fill.style.transform = `scaleX(${1 - progress})`;
+    if (progress >= 1) clearInterval(timer);
+  }, 50);
+  later(() => clearInterval(timer));
+  $('#gameArea').before(bar);
+  later(() => bar.remove());
+}
+
+function lock() {
+  $('#gameArea').querySelectorAll('button, input').forEach((node) => {
+    node.disabled = true;
+  });
+}
+
+function submit(value) {
+  if (sent) return;
+  sent = true;
+  lock();
+  setStatus('À espera do outro.');
+  api(`/api/submit/${playerId}`, { method: 'POST', body: JSON.stringify(value) }).catch((error) => {
+    if (!String(error.message).includes('submetida')) setStatus(error.message);
+  });
+}
+
+function savedName() {
+  try { return localStorage.getItem('tavernio-name') || ''; } catch { return ''; }
+}
+
+$('#name').value = savedName();
+$('#sit').addEventListener('submit', (event) => {
+  event.preventDefault();
+  join(false);
+});
+$('#house').addEventListener('click', () => join(true));
+$('#again').addEventListener('click', () => join(false));
+$('#cancel').addEventListener('click', leave);
+$('#brand').addEventListener('click', leave);
+
+async function leave() {
+  if (polling) clearInterval(polling);
+  if (playerId) await api(`/api/leave/${playerId}`, { method: 'POST', body: '{}' }).catch(() => {});
+  location.reload();
+}
+
+async function join(bot) {
+  if (polling) clearInterval(polling);
+  playerName = $('#name').value.trim().slice(0, 18) || 'Anónimo';
+  try { localStorage.setItem('tavernio-name', playerName); } catch { /* ignore */ }
   show('queue');
-  $('#queueCopy').textContent = 'A preparar um duelo justo';
+  $('#queueCopy').textContent = bot ? 'A casa está a sentar-se.' : 'Se ninguém entrar, a casa senta-se.';
+  lastKey = '';
   try {
-    const joined = await api('/api/join', { method: 'POST', body: JSON.stringify({ name: playerName }) });
+    const joined = await api('/api/join', { method: 'POST', body: JSON.stringify({ name: playerName, bot }) });
     playerId = joined.playerId;
-    polling = setInterval(poll, 500);
+    polling = setInterval(poll, 400);
   } catch (error) {
     $('#queueCopy').textContent = error.message;
   }
@@ -53,312 +151,527 @@ async function poll() {
       renderFinal(match);
       return;
     }
-
-    $('#playerName').textContent = playerName;
-    $('#opponentName').textContent = match.opponentName;
-    $('#playerScore').textContent = match.scores[playerId] || 0;
-    const opponentId = Object.keys(match.scores).find((id) => id !== playerId);
-    $('#opponentScore').textContent = match.scores[opponentId] || 0;
-    $('#roundLabel').textContent = `Ronda ${match.roundIndex + 1}/${match.roundCount}`;
-
-    if (match.roundIndex !== lastRoundIndex) {
-      lastRoundIndex = match.roundIndex;
-      roundSubmitted = false;
-      renderRound(match.round);
-      show('game');
-    } else if (match.roundResult) {
-      $('#waiting').hidden = false;
-      $('#waiting').textContent = match.roundResult.detail;
-    }
+    renderMatch(match);
   } catch (error) {
     console.error(error);
   }
 }
 
-function submit(value) {
-  if (roundSubmitted) return;
-  roundSubmitted = true;
-  $('#waiting').hidden = false;
-  api(`/api/submit/${playerId}`, { method: 'POST', body: JSON.stringify(value) }).catch(console.error);
+function updateScores(match) {
+  $('#playerName').textContent = playerName;
+  $('#opponentName').textContent = match.opponentName;
+  $('#playerScore').textContent = match.scores[playerId] || 0;
+  const opponentId = Object.keys(match.scores).find((id) => id !== playerId);
+  $('#opponentScore').textContent = match.scores[opponentId] || 0;
+  $('#roundLabel').textContent = `ronda ${match.roundIndex + 1} de ${match.roundCount}`;
 }
 
-function renderRound(round) {
-  $('#waiting').hidden = true;
-  $('#waiting').textContent = 'A aguardar o outro jogador...';
+function renderMatch(match) {
+  const key = `${match.status}:${match.roundIndex}`;
+  show('game');
+  updateScores(match);
+  if (key === lastKey) return;
+  lastKey = key;
+  cleanup();
+  sent = false;
+  const token = {};
+  let alive = () => lastKey === key && !sent;
+  later(() => { alive = () => false; token.dead = true; });
+  const still = () => !token.dead && lastKey === key;
+
+  if (match.status === 'reveal') {
+    renderReveal(match);
+    return;
+  }
+  if (match.submitted) {
+    $('#instruction').textContent = 'Já enviaste esta ronda.';
+    $('#gameTitle').textContent = match.round?.name || '';
+    $('#gameArea').replaceChildren();
+    setStatus('À espera do outro.');
+    return;
+  }
+  renderRound(match.round, still);
+}
+
+function renderRound(round, alive) {
+  $('#instruction').textContent = round.instruction;
   $('#gameTitle').textContent = round.name;
-  $('#gameKicker').textContent = `${round.seconds}s · ${round.id}`;
+  $('#gameArea').replaceChildren();
+  setStatus('');
+  mountTimer(round, alive);
   const area = $('#gameArea');
-  area.replaceChildren();
-
-  if (round.id === 'blind-count') return blindCount(area, round);
-  if (round.id === 'red-light') return redLight(area, round);
-  if (round.id === 'rock-paper-scissors') return rps(area);
-  if (round.id === 'quick-quiz') return quiz(area, round);
-  if (round.id === 'grid-memory') return gridMemory(area, round);
-  if (round.id === 'secret-sum') return secretSum(area, round);
-  if (round.id === 'stop-on-target') return stopTarget(area, round);
-  if (round.id === 'spectrum') return spectrum(area, round);
-  if (round.id === 'color-ghost') return colorGhost(area);
-  genericArea(area);
+  const games = {
+    'color-ghost': colorGhost,
+    'blind-count': blindCount,
+    'stop-on-target': stopTarget,
+    'red-light': redLight,
+    'color-sequence': colorSequence,
+    'grid-memory': gridMemory,
+    'memory-pairs': memoryPairs,
+    'higher-lower': higherLower,
+    'secret-sum': choiceQuestion,
+    'count-objects': countObjects,
+    'quick-quiz': choiceQuestion,
+    spectrum,
+    'complete-word': wordEntry,
+    'emoji-puzzle': wordEntry,
+    'rock-paper-scissors': rockPaperScissors,
+    'dice-duel': readyRound,
+    'high-cards': readyRound,
+    'blind-auction': auction,
+    'shortest-path': shortestPath,
+  };
+  (games[round.id] || unknown)(area, round, alive);
 }
 
-function blindCount(area, round) {
-  const button = document.createElement('button');
-  button.className = 'big-button';
-  button.textContent = 'GO';
-  let start = null;
-  button.addEventListener('click', () => {
-    if (!start) {
-      start = performance.now();
-      button.textContent = 'PARAR';
+function colorGhost(area, round, alive) {
+  const swatch = el('div', { class: 'swatch' });
+  swatch.style.background = `hsl(${round.flash.h} ${round.flash.s}% ${round.flash.l}%)`;
+  const caption = el('p', { class: 'note' }, 'Memoriza esta cor.');
+  area.append(swatch, caption);
+  after(2000, alive, () => {
+    swatch.remove();
+    caption.textContent = 'A cor desapareceu.';
+    const preview = el('i', { class: 'preview' });
+    const hue = el('input', { type: 'range', min: '0', max: '360', value: '0' });
+    const sat = el('input', { type: 'range', min: '0', max: '100', value: '40' });
+    const light = el('input', { type: 'range', min: '0', max: '100', value: '50' });
+    const paint = () => {
+      preview.style.background = `hsl(${hue.value} ${sat.value}% ${light.value}%)`;
+    };
+    [hue, sat, light].forEach((input) => input.addEventListener('input', paint));
+    paint();
+    const button = el('button', { class: 'slab', type: 'button' }, 'É esta');
+    button.addEventListener('click', () => submit({ h: Number(hue.value), s: Number(sat.value), l: Number(light.value) }));
+    area.append(
+      el('div', { class: 'preview-row' }, preview, el('span', {}, 'a tua cor')),
+      el('label', { class: 'slider-row' }, el('span', {}, 'Matiz'), hue),
+      el('label', { class: 'slider-row' }, el('span', {}, 'Cor'), sat),
+      el('label', { class: 'slider-row' }, el('span', {}, 'Luz'), light),
+      button,
+    );
+  });
+}
+
+function blindCount(area, round, alive) {
+  const seconds = (round.targetMs / 1000).toFixed(3);
+  const readout = el('div', { class: 'target-block' }, el('span', {}, 'tempo a contar'), el('strong', {}, seconds), el('span', {}, 'segundos'));
+  const button = el('button', { class: 'slab', type: 'button' }, '3');
+  button.disabled = true;
+  area.append(readout, button);
+  let start = 0;
+  const arm = () => {
+    if (!alive()) return;
+    button.disabled = false;
+    button.textContent = 'Tocar';
+    start = performance.now();
+  };
+  after(700, alive, () => { button.textContent = '2'; });
+  after(1400, alive, () => { button.textContent = '1'; });
+  after(2100, alive, arm);
+  const tap = () => {
+    if (!start || !alive()) return;
+    const elapsed = performance.now() - start;
+    readout.querySelector('strong').textContent = (elapsed / 1000).toFixed(3);
+    readout.querySelector('span').textContent = 'paraste aos';
+    submit({ elapsedMs: elapsed });
+  };
+  button.addEventListener('click', tap);
+  bindKey(alive, tap);
+}
+
+function stopTarget(area, round, alive) {
+  const readout = el('div', { class: 'target-block' }, el('span', {}, 'marca visível'), el('strong', {}, String(round.target)));
+  const lane = el('div', { class: 'lane' });
+  const mark = el('div', { class: 'lane-mark' });
+  mark.style.left = `${round.target}%`;
+  const needle = el('div', { class: 'lane-needle' });
+  lane.append(mark, needle);
+  const button = el('button', { class: 'slab', type: 'button' }, 'Parar');
+  area.append(readout, lane, button);
+  let pos = 0;
+  let dir = 1;
+  let last = performance.now();
+  let frame = 0;
+  let stopped = false;
+  const loop = (now) => {
+    if (!alive() || stopped) return;
+    const dt = Math.min(40, now - last);
+    last = now;
+    pos += dir * (dt / 1300) * 100;
+    if (pos >= 100) { pos = 100; dir = -1; }
+    if (pos <= 0) { pos = 0; dir = 1; }
+    needle.style.left = `${pos}%`;
+    frame = requestAnimationFrame(loop);
+  };
+  frame = requestAnimationFrame(loop);
+  later(() => cancelAnimationFrame(frame));
+  const stop = () => {
+    stopped = true;
+    submit({ position: pos });
+  };
+  button.addEventListener('click', stop);
+  bindKey(alive, stop);
+}
+
+function redLight(area, round, alive) {
+  const pad = el('button', { class: 'lightpad wait', type: 'button' }, 'Espera');
+  area.append(pad);
+  const goAt = performance.now() + round.delayMs;
+  let gone = 0;
+  const timer = setInterval(() => {
+    if (!alive()) {
+      clearInterval(timer);
       return;
     }
-    const elapsed = performance.now() - start;
-    submit({ score: Math.abs(elapsed - round.targetMs) });
-  });
-  area.append(button);
-  $('#waiting').textContent = `Para cerca de ${(round.targetMs / 1000).toFixed(3)}s`;
-  $('#waiting').hidden = false;
-}
-
-function redLight(area, round) {
-  const button = document.createElement('button');
-  button.className = 'big-button';
-  button.textContent = 'AGUARDA';
-  let ready = false;
-  let started = false;
-  let startTime = 0;
-  const timeout = setTimeout(() => {
-    ready = true;
-    started = true;
-    startTime = performance.now();
-    button.textContent = 'JÁ!';
-    button.style.background = 'var(--pink)';
-  }, round.delayMs);
-  button.addEventListener('click', () => {
-    clearTimeout(timeout);
-    if (!ready) {
-      submit({ score: 5000 });
-      button.textContent = 'CEDO!';
-    } else {
-      submit({ score: performance.now() - startTime });
+    if (performance.now() >= goAt && !gone) {
+      gone = performance.now();
+      pad.classList.replace('wait', 'go');
+      pad.textContent = 'Já';
     }
-  });
-  area.append(button);
-  started;
-}
-
-function rps(area) {
-  const choices = document.createElement('div');
-  choices.className = 'choices';
-  for (const choice of ['rock', 'paper', 'scissors']) {
-    const button = document.createElement('button');
-    button.className = 'choice';
-    button.textContent = { rock: 'Pedra', paper: 'Papel', scissors: 'Tesoura' }[choice];
-    button.addEventListener('click', () => {
-      choices.querySelectorAll('button').forEach((item) => item.classList.remove('selected'));
-      button.classList.add('selected');
-      submit({ choice });
-    });
-    choices.append(button);
-  }
-  area.append(choices);
-}
-
-function quiz(area, round) {
-  const wrap = document.createElement('div');
-  wrap.className = 'choices';
-  const start = performance.now();
-  round.question.choices.forEach((choice) => {
-    const button = document.createElement('button');
-    button.className = 'choice';
-    button.textContent = choice;
-    button.addEventListener('click', () => {
-      const correct = choice === round.question.answer;
-      submit({ score: correct ? 10000 - (performance.now() - start) : 0 });
-    });
-    wrap.append(button);
-  });
-  const title = document.createElement('p');
-  title.textContent = round.question.prompt;
-  area.append(title, wrap);
-}
-
-function gridMemory(area, round) {
-  const grid = document.createElement('div');
-  grid.className = 'grid';
-  let phase = 'watch';
-  for (let i = 0; i < 16; i++) {
-    const cell = document.createElement('button');
-    if (round.cells.includes(i)) cell.className = 'on';
-    grid.append(cell);
-  }
-  area.append(grid);
-  setTimeout(() => {
-    phase = 'pick';
-    grid.querySelectorAll('button').forEach((cell) => cell.className = '');
-  }, 2500);
-  let picked = [];
-  grid.addEventListener('click', (event) => {
-    if (phase !== 'pick') return;
-    const cell = event.target.closest('button');
-    if (!cell) return;
-    const index = [...grid.children].indexOf(cell);
-    if (picked.includes(index)) return;
-    picked.push(index);
-    cell.classList.add('picked');
-    if (picked.length === round.cells.length) {
-      const correct = picked.filter((item) => round.cells.includes(item)).length;
-      submit({ score: correct });
-    }
-  });
-}
-
-function secretSum(area, round) {
-  const wrap = document.createElement('div');
-  wrap.className = 'choices';
-  const start = performance.now();
-  const answer = round.a + round.b;
-  const choices = [answer, answer + 7, answer - 4].sort(() => Math.random() - 0.5);
-  const title = document.createElement('div');
-  title.className = 'timer';
-  title.textContent = `${round.a} + ${round.b}`;
-  choices.forEach((choice) => {
-    const button = document.createElement('button');
-    button.className = 'choice';
-    button.textContent = choice;
-    button.addEventListener('click', () => submit({ score: choice === answer ? 10000 - (performance.now() - start) : 0 }));
-    wrap.append(button);
-  });
-  area.append(title, wrap);
-}
-
-function stopTarget(area, round) {
-  const bar = document.createElement('div');
-  bar.style.width = 'min(460px, 85vw)';
-  bar.style.height = '54px';
-  bar.style.border = '1px solid var(--ink)';
-  bar.style.borderRadius = '12px';
-  bar.style.overflow = 'hidden';
-  const marker = document.createElement('div');
-  marker.style.width = '18px';
-  marker.style.height = '100%';
-  marker.style.background = 'var(--pink)';
-  marker.style.borderRadius = '8px';
-  let position = 0;
-  let direction = 1;
-  const timer = setInterval(() => {
-    position += direction * 3;
-    if (position >= 96) direction = -1;
-    if (position <= 0) direction = 1;
-    marker.style.transform = `translateX(${position * 4.1}px)`;
   }, 16);
-  bar.append(marker);
-  const button = document.createElement('button');
-  button.className = 'choice';
-  button.textContent = 'PARAR';
-  button.addEventListener('click', () => {
+  later(() => clearInterval(timer));
+  const tap = () => {
     clearInterval(timer);
-    submit({ score: Math.abs(position - round.targetPercent) });
+    if (!gone) submit({ early: true, elapsedMs: 0 });
+    else submit({ early: false, elapsedMs: performance.now() - gone });
+  };
+  pad.addEventListener('click', tap);
+  bindKey(alive, tap);
+}
+
+function colorSequence(area, round, alive) {
+  const note = el('p', { class: 'note' }, 'Olha.');
+  const keys = round.colors.map((color) => {
+    const button = el('button', { class: 'color-key', type: 'button' }, color.name);
+    button.style.background = color.hex;
+    button.disabled = true;
+    return button;
   });
-  area.append(bar, button);
+  area.append(note, el('div', { class: 'color-grid' }, keys));
+  let step = 0;
+  const play = (index) => {
+    if (!alive()) return;
+    if (index >= round.sequence.length) {
+      note.textContent = 'Repete.';
+      keys.forEach((key) => { key.disabled = false; });
+      return;
+    }
+    const key = keys[round.sequence[index]];
+    key.classList.add('lit');
+    after(560, alive, () => {
+      key.classList.remove('lit');
+      after(180, alive, () => play(index + 1));
+    });
+  };
+  after(400, alive, () => play(0));
+  const started = performance.now();
+  keys.forEach((key, index) => key.addEventListener('click', () => {
+    if (keys[0].disabled) return;
+    const expected = round.sequence[step];
+    key.classList.add('lit');
+    setTimeout(() => key.classList.remove('lit'), 160);
+    if (index !== expected) {
+      submit({ correct: step, elapsed: performance.now() - started });
+      return;
+    }
+    step += 1;
+    if (step === round.sequence.length) submit({ correct: step, elapsed: performance.now() - started });
+  }));
+}
+
+function gridMemory(area, round, alive) {
+  const note = el('p', { class: 'note' }, `Memoriza ${round.count} casas.`);
+  const picked = new Set();
+  const confirm = el('button', { class: 'slab', type: 'button' }, 'Confirmar');
+  confirm.disabled = true;
+  const buttons = Array.from({ length: 16 }, (_, index) => {
+    const button = el('button', { class: round.cells.includes(index) ? 'cell on' : 'cell', type: 'button' });
+    button.disabled = true;
+    return button;
+  });
+  area.append(note, el('div', { class: 'board' }, buttons));
+  after(2400, alive, () => {
+    note.textContent = `Marca as ${round.count}. Podes desmarcar.`;
+    buttons.forEach((button, index) => {
+      button.className = 'cell';
+      button.disabled = false;
+      button.addEventListener('click', () => {
+        if (picked.has(index)) {
+          picked.delete(index);
+          button.classList.remove('hit');
+        } else if (picked.size < round.count) {
+          picked.add(index);
+          button.classList.add('hit');
+        }
+        note.textContent = `${picked.size}/${round.count}`;
+        confirm.disabled = picked.size !== round.count;
+      });
+    });
+    confirm.addEventListener('click', () => submit({ cells: [...picked] }));
+    area.append(confirm);
+  });
+}
+
+function memoryPairs(area, round, alive) {
+  const note = el('p', { class: 'note' }, '0 pares');
+  let open = [];
+  let pairs = 0;
+  let locked = false;
+  const started = performance.now();
+  const buttons = round.cards.map((label, index) => {
+    const button = el('button', { class: 'card', type: 'button', 'data-index': String(index) }, '?');
+    button.addEventListener('click', () => {
+      if (locked || button.classList.contains('open') || button.classList.contains('gone')) return;
+      button.textContent = label;
+      button.classList.add('open');
+      open.push(button);
+      if (open.length < 2) return;
+      const [first, second] = open;
+      open = [];
+      if (round.cards[first.dataset.index] === round.cards[second.dataset.index]) {
+        pairs += 1;
+        note.textContent = `${pairs} pares`;
+        first.classList.add('gone');
+        second.classList.add('gone');
+        if (pairs === 8) submit({ pairs, elapsed: performance.now() - started });
+        return;
+      }
+      locked = true;
+      after(550, alive, () => {
+        first.textContent = '?';
+        second.textContent = '?';
+        first.classList.remove('open');
+        second.classList.remove('open');
+        locked = false;
+      });
+    });
+    return button;
+  });
+  const done = el('button', { class: 'slab', type: 'button' }, 'Fechar ronda');
+  done.addEventListener('click', () => submit({ pairs, elapsed: performance.now() - started }));
+  area.append(note, el('div', { class: 'cards' }, buttons), done);
+}
+
+async function higherLower(area, round, alive) {
+  const note = el('p', { class: 'note' }, `${round.maxGuesses} tentativas.`);
+  const input = el('input', { type: 'number', min: '1', max: '100', inputmode: 'numeric', placeholder: '1–100' });
+  const button = el('button', { class: 'choice', type: 'button' }, 'Tentar');
+  const log = el('ol', { class: 'guess-log' });
+  area.append(note, el('div', { class: 'inline' }, input, button), log);
+  input.focus();
+  const guess = async () => {
+    if (!alive()) return;
+    button.disabled = true;
+    try {
+      const result = await api(`/api/act/${playerId}`, { method: 'POST', body: JSON.stringify({ guess: input.value }) });
+      if (!alive()) return;
+      const word = result.hint === 'higher' ? 'é maior' : result.hint === 'lower' ? 'é menor' : 'certo';
+      log.append(el('li', {}, `${input.value} · ${word}`));
+      note.textContent = result.done
+        ? (result.found ? `Acertaste em ${result.count}.` : 'Esgotaste as tentativas.')
+        : `${result.count} de ${round.maxGuesses}`;
+      if (result.done) {
+        sent = true;
+        lock();
+        setStatus('À espera do outro.');
+        return;
+      }
+      button.disabled = false;
+      input.focus();
+      input.select();
+    } catch (error) {
+      button.disabled = false;
+      note.textContent = error.message;
+    }
+  };
+  button.addEventListener('click', guess);
+  input.addEventListener('keydown', (event) => {
+    if (event.key === 'Enter') guess();
+  });
+}
+
+function choiceQuestion(area, round, alive) {
+  const started = performance.now();
+  const buttons = round.choices.map((choice, index) => {
+    const button = el('button', { class: 'choice', type: 'button' }, String(choice));
+    button.addEventListener('click', () => {
+      if (!alive()) return;
+      submit({ choice: index, elapsed: performance.now() - started });
+    });
+    return button;
+  });
+  area.append(el('p', { class: 'prompt' }, round.prompt), el('div', { class: 'choice-list' }, buttons));
+}
+
+function countObjects(area, round, alive) {
+  const box = el('div', { class: 'dotbox' });
+  round.dots.forEach((dot) => {
+    const mark = el('i', { class: 'dot' });
+    mark.style.left = `${dot.x}%`;
+    mark.style.top = `${dot.y}%`;
+    box.append(mark);
+  });
+  area.append(box);
+  after(2200, alive, () => {
+    box.remove();
+    const input = el('input', { type: 'number', min: '0', inputmode: 'numeric', placeholder: 'quantos pontos?' });
+    const button = el('button', { class: 'slab', type: 'button' }, 'Confirmar');
+    const send = () => submit({ guess: Number(input.value) });
+    button.addEventListener('click', send);
+    input.addEventListener('keydown', (event) => { if (event.key === 'Enter') send(); });
+    area.append(el('p', { class: 'note' }, 'Os pontos desapareceram.'), input, button);
+    input.focus();
+  });
 }
 
 function spectrum(area, round) {
-  const wrap = document.createElement('div');
-  const labels = document.createElement('div');
-  labels.className = 'choices';
-  labels.innerHTML = `<strong>${round.left}</strong><span>${round.word}</span><strong>${round.right}</strong>`;
-  const input = document.createElement('input');
-  input.type = 'range';
-  input.className = 'range';
-  input.min = '0';
-  input.max = '100';
-  input.value = '50';
-  const button = document.createElement('button');
-  button.className = 'choice';
-  button.textContent = 'Confirmar';
-  button.addEventListener('click', () => submit({ score: Math.abs(Number(input.value) - 50) }));
-  wrap.append(labels, input, button);
-  area.append(wrap);
+  const input = el('input', { class: 'spectrum', type: 'range', min: '0', max: '100', value: '50' });
+  const button = el('button', { class: 'slab', type: 'button' }, 'Marcar');
+  button.addEventListener('click', () => submit({ position: Number(input.value) }));
+  area.append(
+    el('p', { class: 'prompt' }, round.word),
+    el('div', { class: 'ends' }, el('span', {}, round.left), el('span', {}, round.right)),
+    input,
+    button,
+  );
 }
 
-function colorGhost(area) {
-  const wrap = document.createElement('div');
-  const input = document.createElement('input');
-  input.type = 'color';
-  input.value = '#7189ff';
-  input.style.width = '220px';
-  input.style.height = '220px';
-  const button = document.createElement('button');
-  button.className = 'choice';
-  button.textContent = 'Confirmar';
-  button.addEventListener('click', () => submit({ score: Math.random() * 100 }));
-  wrap.append(input, button);
-  area.append(wrap);
+function wordEntry(area, round) {
+  const started = performance.now();
+  const clue = round.pattern
+    ? el('p', { class: 'pattern' }, round.pattern)
+    : el('p', { class: 'clue' }, round.clue);
+  const input = el('input', { type: 'text', autocomplete: 'off', placeholder: 'a palavra' });
+  const button = el('button', { class: 'slab', type: 'button' }, 'Enviar');
+  const send = () => submit({ text: input.value, elapsed: performance.now() - started });
+  button.addEventListener('click', send);
+  input.addEventListener('keydown', (event) => { if (event.key === 'Enter') send(); });
+  area.append(clue, input, button);
+  input.focus();
 }
 
-function genericArea(area) {
-  const button = document.createElement('button');
-  button.className = 'choice';
-  button.textContent = 'Jogar ronda';
-  button.addEventListener('click', () => submit({ score: 50 }));
+function rockPaperScissors(area) {
+  const names = [['rock', 'Pedra'], ['paper', 'Papel'], ['scissors', 'Tesoura']];
+  area.append(el('div', { class: 'choice-list' }, names.map(([choice, label]) => {
+    const button = el('button', { class: 'choice', type: 'button' }, label);
+    button.addEventListener('click', () => submit({ choice }));
+    return button;
+  })));
+}
+
+function readyRound(area, round) {
+  const button = el('button', { class: 'slab', type: 'button' }, round.id === 'dice-duel' ? 'Lançar os dados' : 'Virar a carta');
+  button.addEventListener('click', () => submit({ ready: true }));
   area.append(button);
 }
 
+function auction(area) {
+  const readout = el('strong', { class: 'bid' }, '50');
+  const input = el('input', { type: 'range', min: '0', max: '100', value: '50' });
+  input.addEventListener('input', () => { readout.textContent = input.value; });
+  const button = el('button', { class: 'slab', type: 'button' }, 'Oferecer');
+  button.addEventListener('click', () => submit({ bid: Number(input.value) }));
+  area.append(el('span', { class: 'note' }, 'a tua oferta'), readout, input, button);
+}
+
+function shortestPath(area, round, alive) {
+  const note = el('p', { class: 'note' }, '0 passos');
+  const path = [round.start];
+  const buttons = Array.from({ length: round.size * round.size }, (_, index) => el('button', { class: 'cell', type: 'button' }));
+  const paint = () => {
+    buttons.forEach((button, index) => {
+      button.className = 'cell';
+      button.textContent = '';
+      if (round.blocks.includes(index)) button.classList.add('block');
+      if (index === round.start) {
+        button.classList.add('start');
+        button.textContent = 'S';
+      }
+      if (index === round.end) {
+        button.classList.add('end');
+        button.textContent = 'E';
+      }
+      const step = path.indexOf(index);
+      if (step > 0) {
+        button.classList.add('step');
+        button.textContent = String(step);
+      }
+    });
+    note.textContent = `${Math.max(0, path.length - 1)} passos`;
+  };
+  buttons.forEach((button, index) => button.addEventListener('click', () => {
+    if (!alive() || round.blocks.includes(index)) return;
+    if (path.at(-1) === index && path.length > 1) {
+      path.pop();
+      paint();
+      return;
+    }
+    const last = path.at(-1);
+    const sameRow = Math.floor(index / round.size) === Math.floor(last / round.size);
+    const sameCol = index % round.size === last % round.size;
+    const adjacent = (Math.abs(index - last) === 1 && sameRow) || (Math.abs(index - last) === round.size && sameCol);
+    if (!adjacent || path.includes(index)) return;
+    path.push(index);
+    paint();
+    if (index === round.end) submit({ path: [...path] });
+  }));
+  paint();
+  area.append(note, el('div', { class: 'path' }, buttons));
+}
+
+function unknown(area, round) {
+  area.append(el('p', {}, `Este jogo ainda não está na mesa: ${round.name}`));
+}
+
+function renderReveal(match) {
+  const rev = match.reveal;
+  const title = rev.outcome === 'you' ? 'Ganhaste a ronda' : rev.outcome === 'them' ? 'Perdeste a ronda' : 'Empate';
+  $('#instruction').textContent = '';
+  $('#gameTitle').textContent = rev.game;
+  $('#gameArea').replaceChildren(
+    el('p', { class: 'reveal-title' }, title),
+    el('div', { class: 'reveal-row' }, el('span', {}, 'Tu'), el('b', {}, rev.yours)),
+    el('div', { class: 'reveal-row' }, el('span', {}, match.opponentName), el('b', {}, rev.theirs)),
+    rev.target ? el('div', { class: 'reveal-row target' }, el('span', {}, 'Alvo'), el('b', {}, rev.target)) : null,
+  );
+  setStatus('A próxima ronda começa já.');
+}
+
 function renderFinal(match) {
+  cleanup();
   show('result');
   const opponentId = Object.keys(match.scores).find((id) => id !== playerId);
   const mine = match.scores[playerId] || 0;
   const theirs = match.scores[opponentId] || 0;
-  $('#resultTitle').textContent = mine > theirs ? 'Venceste' : mine < theirs ? 'Perdeste' : 'Empate';
-  $('#resultEyebrow').textContent = `vs ${match.opponentName}`;
+  $('#resultTitle').textContent = mine > theirs ? 'Ganhaste' : mine < theirs ? 'Perdeste' : 'Empate';
+  $('#resultEyebrow').textContent = `contra ${match.opponentName}`;
   $('#finalPlayer').textContent = mine;
   $('#finalOpponent').textContent = theirs;
-  $('#roundResults').replaceChildren();
-  for (let i = 0; i < match.roundCount; i++) {
-    const row = document.createElement('div');
-    row.className = 'round-row';
-    row.innerHTML = `<span>Ronda ${i + 1}</span><span>${i < mine ? '✓' : '—'}</span>`;
-    $('#roundResults').append(row);
-  }
-  if (mine >= theirs) confetti();
+  const words = { you: 'ganhaste', them: 'perdeste', tie: 'empate' };
+  $('#roundResults').replaceChildren(...(match.history || []).map((row) => (
+    el('div', { class: 'round-row' },
+      el('div', {},
+        el('span', {}, row.name),
+        el('small', {}, [row.yours, row.theirs].filter(Boolean).join(' · ')),
+      ),
+      el('b', { class: row.outcome }, words[row.outcome]),
+    )
+  )));
 }
 
 $('#share').addEventListener('click', async () => {
-  const text = `Joguei Tavernio contra ${matchOpponentName()} e ficou ${$('#finalPlayer').textContent}–${$('#finalOpponent').textContent}. Desafia-me: ${location.href}`;
-  if (navigator.share) await navigator.share({ title: 'Tavernio', text, url: location.href });
-  else await navigator.clipboard.writeText(text);
-  $('#share').textContent = 'Copiado!';
-});
-
-function matchOpponentName() {
-  return $('#resultEyebrow').textContent.replace(/^vs /, '') || 'um oponente';
-}
-
-function confetti() {
-  const canvas = $('#confetti');
-  const ctx = canvas.getContext('2d');
-  canvas.width = innerWidth;
-  canvas.height = innerHeight;
-  const pieces = Array.from({ length: 110 }, () => ({
-    x: Math.random() * canvas.width,
-    y: -20 - Math.random() * canvas.height * 0.4,
-    vy: 2 + Math.random() * 5,
-    vx: -2 + Math.random() * 4,
-    color: ['#c7ff3d', '#ff5a78', '#7189ff', '#111827'][Math.floor(Math.random() * 4)],
-  }));
-  let frame = 0;
-  function draw() {
-    ctx.clearRect(0, 0, canvas.width, canvas.height);
-    pieces.forEach((piece) => {
-      piece.x += piece.vx;
-      piece.y += piece.vy;
-      ctx.fillStyle = piece.color;
-      ctx.fillRect(piece.x, piece.y, 8, 12);
-    });
-    if (++frame < 180) requestAnimationFrame(draw);
-    else ctx.clearRect(0, 0, canvas.width, canvas.height);
+  const match = latestMatch;
+  if (!match) return;
+  const lines = (match.history || []).map((row) => {
+    const word = row.outcome === 'you' ? 'ganhei' : row.outcome === 'them' ? 'perdi' : 'empate';
+    return `${row.name}: ${word}`;
+  });
+  const text = [`Tavernio ${$('#finalPlayer').textContent}–${$('#finalOpponent').textContent} contra ${match.opponentName}`, ...lines].join('\n');
+  try {
+    await navigator.clipboard.writeText(text);
+    $('#share').textContent = 'Copiado';
+  } catch {
+    $('#share').textContent = 'Não deu para copiar';
   }
-  draw();
-}
+});
