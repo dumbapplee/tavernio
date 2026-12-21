@@ -1,0 +1,11 @@
+{
+  "name": "blind-match",
+  "version": "0.1.0",
+  "description": "1v1 matchmaking with random mini-games",
+  "type": "module",
+  "private": true,
+  "scripts": {
+    "test": "node --test test/"
+  },
+  "license": "MIT"
+}
