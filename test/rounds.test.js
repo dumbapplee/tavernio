@@ -49,6 +49,33 @@ test('hue wrap counts as close in color ghost', () => {
   assert.equal(decision.winnerId, 'a');
 });
 
+test('colour ghost deals six swatches and exact matching beats a near colour', () => {
+  const round = createRound(game('color-ghost'), 17);
+  assert.equal(round.view.palette.length, 6);
+  const near = round.view.palette.findIndex((_, index) => index !== round.secret.answerIndex);
+  const exact = decide(
+    round,
+    { choice: round.secret.answerIndex, elapsed: 1500 },
+    { choice: near, elapsed: 200 },
+    'a',
+    'b',
+  );
+  assert.equal(exact.winnerId, 'a');
+  assert.equal(round.view.answerIndex, undefined);
+});
+
+test('rock paper scissors is decided as a best-of-three series', () => {
+  const round = createRound(game('rock-paper-scissors'), 3);
+  const decision = decide(
+    round,
+    { choices: ['rock', 'paper', 'scissors'] },
+    { choices: ['rock', 'paper', 'scissors'] },
+    'a',
+    'b',
+  );
+  assert.equal(decision.winnerId, null);
+});
+
 test('close spellings in the player language count, and the view hides the answers', () => {
   assert.equal(answerHit('noitte', { en: ['night'], pt: ['noite'] }, 'pt'), true);
   assert.equal(answerHit('noite', { en: ['night'], pt: ['noite'] }, 'pt'), true);

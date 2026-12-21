@@ -2,31 +2,26 @@
 <html lang="en">
   <head>
     <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <meta name="theme-color" content="#4a2416" />
-    <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%234a2416'/%3E%3Ctext y='24' x='5' font-size='20'%3E🍺%3C/text%3E%3C/svg%3E" />
-    <title>Tavernio</title>
-    <link rel="preconnect" href="https://fonts.googleapis.com" />
-    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-    <link href="https://fonts.googleapis.com/css2?family=Fredoka:wght@500;600;700&family=Lilita+One&display=swap" rel="stylesheet" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <meta name="theme-color" content="#11100f" />
+    <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='9' fill='%23ffbd57'/%3E%3Cpath d='M7 8h18v4h-7v14h-4V12H7z' fill='%2311100f'/%3E%3C/svg%3E" />
+    <title>Tavernio — quick 1v1 games</title>
     <link rel="stylesheet" href="/styles.css" />
   </head>
   <body>
-    <div class="tavern" aria-hidden="true">
-      <i class="lamp a"></i>
-      <i class="lamp b"></i>
-      <i class="lamp c"></i>
-      <i class="ember"></i>
-      <i class="ember d"></i>
-      <i class="ember e"></i>
+    <div class="scene" aria-hidden="true">
+      <span class="beam beam-a"></span>
+      <span class="beam beam-b"></span>
+      <span class="noise"></span>
     </div>
-    <div class="wrap">
+
+    <div class="app-shell">
       <header class="topbar">
-        <button class="brand" id="brand" type="button">
-          <span class="brand-mug" aria-hidden="true">🍺</span>
+        <button class="brand" id="brand" type="button" aria-label="Tavernio home">
+          <span class="brand-mark" aria-hidden="true">T</span>
           <span>Tavernio</span>
         </button>
-        <div class="tools">
+        <div class="topbar-tools">
           <label class="lang">
             <span class="sr" id="langLabel">Language</span>
             <select id="lang"></select>
@@ -35,77 +30,103 @@
         </div>
       </header>
 
-      <section class="screen active" id="home">
-        <div class="board">
-          <div class="mascot" aria-hidden="true">
-            <svg viewBox="0 0 180 150">
-              <ellipse cx="90" cy="138" rx="46" ry="8" fill="#2a140c" opacity=".25" />
-              <path d="M48 78c0-28 18-50 42-50s42 22 42 50v28H48z" fill="#f2c7a0" />
-              <path d="M46 46c8-28 80-28 88 2-18 8-70 8-88-2z" fill="#6b2a16" />
-              <path d="M58 42h64l-6 16H64z" fill="#f2a93b" />
-              <circle cx="74" cy="78" r="6" fill="#2a140c" />
-              <circle cx="106" cy="78" r="6" fill="#2a140c" />
-              <path d="M78 96c8 8 18 8 26 0" fill="none" stroke="#2a140c" stroke-width="4" stroke-linecap="round" />
-              <path d="M62 88c-16 8-18 28-6 36 10-12 18-16 22-14" fill="#8d4a28" />
-              <rect x="112" y="96" width="28" height="22" rx="6" fill="#f4d35e" stroke="#2a140c" stroke-width="3" />
-              <path d="M118 96c4-14 18-14 22 0" fill="none" stroke="#2a140c" stroke-width="3" />
-            </svg>
-          </div>
-          <p class="kicker" id="homeKicker">Tavernio</p>
-          <h1 id="homeTitle">Three rounds. One stranger. No mercy.</h1>
-          <p class="lede" id="homeLede"></p>
-          <p class="game-strip" aria-hidden="true">🎨 🎯 🚦 🌈 🃏 ⚡ 📡 🔤 🧩 ✊ 🗺️</p>
-          <form class="sit" id="sit">
-            <label for="name" id="nameLabel">Name</label>
-            <input id="name" maxlength="18" autocomplete="nickname" />
-            <button class="btn btn-go" id="sitBtn" type="submit">Sit down</button>
-            <button class="btn btn-gold" id="house" type="button">Play the house</button>
-          </form>
-        </div>
-      </section>
+      <main>
+        <section class="screen active" id="home">
+          <div class="home-stage">
+            <div class="home-hero">
+              <div class="eyebrow"><span class="live-dot"></span>1V1 · 3× · &lt;60s</div>
+              <p class="kicker" id="homeKicker">Tavernio</p>
+              <h1 id="homeTitle">Three rounds.<br />One stranger.<br /><em>No mercy.</em></h1>
+              <p class="lede" id="homeLede"></p>
+              <div class="game-reel" aria-hidden="true">
+                <span>🎯</span><span>🌈</span><span>🃏</span><span>⚡</span><span>📡</span><span>🧩</span>
+              </div>
+              <div class="home-proof">
+                <div><b>11 🎮</b></div>
+                <div><b>40 🌍</b></div>
+                <div><b>1 🏆</b></div>
+              </div>
+            </div>
 
-      <section class="screen" id="queue">
-        <div class="board wait-board">
-          <div class="stools" aria-hidden="true"><span></span><span></span><span></span></div>
-          <h1 id="queueTitle">Holding your stool…</h1>
-          <p id="queueCopy"></p>
-          <button class="btn btn-ink" id="cancel" type="button">Leave</button>
-        </div>
-      </section>
-
-      <section class="screen" id="game">
-        <div class="pips" id="pips" aria-hidden="true"></div>
-        <div class="hud">
-          <div class="chip you">
-            <span id="playerName">You</span>
-            <b id="playerScore">0</b>
+            <div class="join-card">
+              <div class="join-top">
+                <span class="dice" aria-hidden="true">🎲</span>
+                <span class="online"><i></i> LIVE</span>
+              </div>
+              <form class="sit" id="sit">
+                <label for="name" id="nameLabel">Name</label>
+                <input id="name" maxlength="18" autocomplete="nickname" />
+                <button class="btn btn-primary" id="sitBtn" type="submit">
+                  <span>Sit down</span><i aria-hidden="true">→</i>
+                </button>
+                <button class="btn btn-secondary" id="house" type="button">Play the house</button>
+              </form>
+              <div class="join-foot">TAVERNIO · 1V1 · 🎲</div>
+            </div>
           </div>
-          <div class="token" id="roundLabel">Round 1 of 3</div>
-          <div class="chip them">
-            <b id="opponentScore">0</b>
-            <span id="opponentName">—</span>
-          </div>
-        </div>
-        <div class="table">
-          <p class="banner" id="instruction"></p>
-          <h2 id="gameTitle"></h2>
-          <div id="gameArea" dir="ltr"></div>
-          <p class="status-line" id="statusLine"></p>
-        </div>
-      </section>
+        </section>
 
-      <section class="screen" id="result">
-        <div class="board result-board">
-          <div class="verdict" id="verdict" aria-hidden="true">🏆</div>
-          <p class="kicker" id="resultEyebrow"></p>
-          <h1 id="resultTitle">Draw</h1>
-          <p class="final-score"><b id="finalPlayer">0</b><i>–</i><b id="finalOpponent">0</b></p>
-          <div id="roundResults"></div>
-          <button class="btn btn-go" id="share" type="button">Copy the score</button>
-          <button class="btn btn-gold" id="again" type="button">Another table</button>
-        </div>
-      </section>
+        <section class="screen" id="queue">
+          <div class="queue-card">
+            <div class="queue-avatar you"><span>?</span><i></i></div>
+            <div class="versus">VS</div>
+            <div class="queue-avatar them"><span>?</span><i></i></div>
+            <div class="queue-copy">
+              <p class="kicker">1V1</p>
+              <h1 id="queueTitle">Holding your stool…</h1>
+              <p id="queueCopy"></p>
+              <div class="queue-dots" aria-hidden="true"><i></i><i></i><i></i></div>
+              <button class="btn btn-ghost" id="cancel" type="button">Leave</button>
+            </div>
+          </div>
+        </section>
+
+        <section class="screen" id="game">
+          <div class="match-topline">
+            <div class="pips" id="pips" aria-hidden="true"></div>
+            <div class="token" id="roundLabel">Round 1 of 3</div>
+          </div>
+          <div class="scoreboard">
+            <div class="player-card you">
+              <div class="avatar" id="playerAvatar">Y</div>
+              <div class="player-name"><span>01</span><b id="playerName">You</b></div>
+              <strong id="playerScore">0</strong>
+            </div>
+            <div class="score-divider"><span>VS</span></div>
+            <div class="player-card them">
+              <strong id="opponentScore">0</strong>
+              <div class="player-name"><span>02</span><b id="opponentName">—</b></div>
+              <div class="avatar" id="opponentAvatar">H</div>
+            </div>
+          </div>
+
+          <article class="arena">
+            <div class="arena-head">
+              <h2 id="gameTitle"></h2>
+              <p class="banner" id="instruction"></p>
+            </div>
+            <div id="gameArea" dir="ltr"></div>
+            <p class="status-line" id="statusLine" aria-live="polite"></p>
+          </article>
+        </section>
+
+        <section class="screen" id="result">
+          <div class="result-card">
+            <div class="confetti-burst" aria-hidden="true">✦ · ★ · ✦</div>
+            <div class="verdict" id="verdict" aria-hidden="true">🏆</div>
+            <p class="kicker" id="resultEyebrow"></p>
+            <h1 id="resultTitle">Draw</h1>
+            <p class="final-score"><b id="finalPlayer">0</b><i>–</i><b id="finalOpponent">0</b></p>
+            <div id="roundResults"></div>
+            <div class="result-actions">
+              <button class="btn btn-primary" id="share" type="button">Copy the score</button>
+              <button class="btn btn-secondary" id="again" type="button">Another table</button>
+            </div>
+          </div>
+        </section>
+      </main>
     </div>
+
     <script type="module" src="/app.js"></script>
   </body>
 </html>

@@ -14,19 +14,33 @@ let latestMatch = null;
 let cleanups = [];
 let sent = false;
 let shownScores = { mine: 0, theirs: 0 };
+let clockOffset = 0;
 
 function show(id) {
   screens.forEach((screen) => screen.classList.toggle('active', screen.id === id));
 }
 
 async function api(path, options = {}) {
+  const requestStarted = Date.now();
   const response = await fetch(path, {
     ...options,
     headers: { 'Content-Type': 'application/json', ...(options.headers || {}) },
   });
   const data = await response.json().catch(() => ({}));
-  if (!response.ok) throw new Error(data.error || 'Error');
+  if (Number(data.serverNow)) {
+    const midpoint = (requestStarted + Date.now()) / 2;
+    clockOffset = Number(data.serverNow) - midpoint;
+  }
+  if (!response.ok) {
+    const error = new Error(data.error || 'Error');
+    error.status = response.status;
+    throw error;
+  }
   return data;
+}
+
+function serverTime() {
+  return Date.now() + clockOffset;
 }
 
 function setStatus(text) {
@@ -130,24 +144,29 @@ function bindKey(alive, fn) {
   later(() => window.removeEventListener('keydown', handler));
 }
 
-function mountTimer(round, alive) {
+function mountTimer(match, alive) {
   const bar = el('div', { class: 'timebar' }, el('span'));
   const fill = bar.firstChild;
-  const start = performance.now();
-  const limit = round.seconds * 1000;
+  const label = el('output', { class: 'time-left' });
+  const start = Number(match.startsAt) || Date.now();
+  const end = Number(match.deadline) || start + match.round.seconds * 1000;
   const timer = setInterval(() => {
     if (!alive()) {
       clearInterval(timer);
       return;
     }
-    const progress = Math.min(1, (performance.now() - start) / limit);
+    const now = serverTime();
+    const progress = Math.min(1, Math.max(0, (now - start) / (end - start)));
+    const remaining = Math.max(0, Math.ceil((end - now) / 1000));
     fill.style.transform = `scaleX(${1 - progress})`;
     fill.classList.toggle('hurry', progress > 0.7);
+    label.value = `${remaining}s`;
     if (progress >= 1) clearInterval(timer);
   }, 50);
   later(() => clearInterval(timer));
-  $('#gameArea').before(bar);
+  $('#gameArea').before(bar, label);
   later(() => bar.remove());
+  later(() => label.remove());
 }
 
 function lock() {
@@ -159,10 +178,16 @@ function lock() {
 function submit(value) {
   if (sent) return;
   sent = true;
+  if (navigator.vibrate) navigator.vibrate(18);
   lock();
   setStatus(tr('waitingOther'));
   blip(440);
   api(`/api/submit/${playerId}`, { method: 'POST', body: JSON.stringify(value) }).catch((error) => {
+    if (!error.status || error.status >= 500) {
+      sent = false;
+      lastKey = '';
+      poll();
+    }
     setStatus(error.message);
   });
 }
@@ -238,10 +263,13 @@ function updateScores(match) {
   const theirs = match.scores[opponentId] || 0;
   $('#playerName').textContent = playerName;
   $('#opponentName').textContent = match.opponentName;
+  $('#playerAvatar').textContent = playerName.slice(0, 1).toUpperCase();
+  $('#opponentAvatar').textContent = match.opponentName.slice(0, 1).toUpperCase();
   $('#playerScore').textContent = mine;
   $('#opponentScore').textContent = theirs;
-  if (mine > shownScores.mine) bump($('#playerScore').closest('.chip'));
-  if (theirs > shownScores.theirs) bump($('#opponentScore').closest('.chip'));
+  $('#opponentScore').closest('.player-card').classList.toggle('locked', Boolean(match.opponentSubmitted));
+  if (mine > shownScores.mine) bump($('#playerScore').closest('.player-card'));
+  if (theirs > shownScores.theirs) bump($('#opponentScore').closest('.player-card'));
   shownScores = { mine, theirs };
   $('#roundLabel').textContent = tr('round', { n: match.roundIndex + 1, total: match.roundCount });
   renderPips(match);
@@ -282,20 +310,24 @@ function renderMatch(match) {
   if (match.submitted) {
     $('#instruction').textContent = tr('sent');
     $('#gameTitle').textContent = match.round ? `${gameIcon(match.round.id)} ${match.round.name}` : '';
-    $('#gameArea').replaceChildren();
+    $('#gameArea').replaceChildren(
+      el('div', { class: 'locked-state' },
+        el('span', {}, '🔒'),
+        el('strong', {}, tr('sent'))),
+    );
     setStatus(tr('waitingOther'));
     return;
   }
-  renderRound(match.round, still);
+  renderRound(match.round, still, match);
 }
 
-function renderRound(round, alive) {
+function renderRound(round, alive, match) {
   const area = $('#gameArea');
   $('#instruction').textContent = round.instruction;
   $('#gameTitle').textContent = `${gameIcon(round.id)} ${round.name}`;
   area.replaceChildren();
   setStatus('');
-  mountTimer(round, alive);
+  mountTimer(match, alive);
   const ctx = {
     tr,
     locale,
@@ -307,8 +339,33 @@ function renderRound(round, alive) {
     blip,
   };
   const render = renderers[round.id];
-  if (render) render(area, round, ctx);
-  else area.append(el('p', {}, round.name));
+  const begin = () => {
+    if (!alive()) return;
+    area.replaceChildren();
+    if (render) render(area, round, ctx);
+    else area.append(el('p', {}, round.name));
+  };
+  if (Number(match.startsAt) > serverTime()) {
+    const countdown = el('div', { class: 'countdown' }, el('span', {}, '3'));
+    area.append(countdown);
+    const tick = setInterval(() => {
+      if (!alive()) {
+        clearInterval(tick);
+        return;
+      }
+      const remaining = Number(match.startsAt) - serverTime();
+      if (remaining <= 0) {
+        clearInterval(tick);
+        countdown.textContent = 'GO!';
+        setTimeout(begin, 120);
+        return;
+      }
+      countdown.firstChild.textContent = String(Math.max(1, Math.ceil(remaining / 600)));
+    }, 80);
+    later(() => clearInterval(tick));
+  } else {
+    begin();
+  }
 }
 
 function renderReveal(match) {
@@ -324,6 +381,7 @@ function renderReveal(match) {
   );
   setStatus(tr('next'));
   blip(rev.outcome === 'you' ? 720 : 280);
+  if (rev.outcome === 'you') confetti();
 }
 
 function renderFinal(match) {
@@ -332,7 +390,7 @@ function renderFinal(match) {
   const opponentId = Object.keys(match.scores).find((id) => id !== playerId);
   const mine = match.scores[playerId] || 0;
   const theirs = match.scores[opponentId] || 0;
-  const board = $('#result').querySelector('.board');
+  const board = $('#result').querySelector('.result-card');
   $('#resultTitle').textContent = mine > theirs ? tr('youWon') : mine < theirs ? tr('youLost') : tr('draw');
   board.classList.toggle('win', mine > theirs);
   board.classList.toggle('lose', mine < theirs);

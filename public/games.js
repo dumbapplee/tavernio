@@ -38,11 +38,6 @@ function shake(node) {
   node.classList.add('shake');
 }
 
-function mixSlider(label, min, max, value, track) {
-  const input = el('input', { type: 'range', min: String(min), max: String(max), value: String(value), class: `mix ${track}` });
-  return { input, row: el('label', { class: 'mix-row' }, el('span', {}, label), input) };
-}
-
 function colorGhost(area, round, ctx) {
   const swatch = el('div', { class: 'flash-swatch' });
   swatch.style.setProperty('--c', `hsl(${round.flash.h} ${round.flash.s}% ${round.flash.l}%)`);
@@ -50,23 +45,19 @@ function colorGhost(area, round, ctx) {
   area.append(swatch, caption);
   ctx.after(2000, () => {
     swatch.remove();
-    caption.textContent = ctx.tr('gone');
-    const preview = el('div', { class: 'mixer-preview' });
-    const hue = mixSlider(ctx.tr('hue'), 0, 360, 0, 'hue');
-    const sat = mixSlider(ctx.tr('sat'), 0, 100, 40, 'sat');
-    const light = mixSlider(ctx.tr('light'), 0, 100, 50, 'light');
-    const paint = () => {
-      preview.style.setProperty('--c', `hsl(${hue.input.value} ${sat.input.value}% ${light.input.value}%)`);
-    };
-    [hue, sat, light].forEach(({ input }) => input.addEventListener('input', paint));
-    paint();
-    const button = el('button', { class: 'cta', type: 'button' }, ctx.tr('thisOne'));
-    button.addEventListener('click', () => ctx.submit({
-      h: Number(hue.input.value),
-      s: Number(sat.input.value),
-      l: Number(light.input.value),
-    }));
-    area.append(preview, el('div', { class: 'mixer' }, hue.row, sat.row, light.row), button);
+    caption.textContent = ctx.tr('thisOne');
+    const started = performance.now();
+    const choices = round.palette.map((color, choice) => {
+      const button = el('button', {
+        class: 'colour-choice',
+        type: 'button',
+        'aria-label': `Colour option ${choice + 1}`,
+      });
+      button.style.setProperty('--c', `hsl(${color.h} ${color.s}% ${color.l}%)`);
+      button.addEventListener('click', () => ctx.submit({ choice, elapsed: performance.now() - started }));
+      return button;
+    });
+    area.append(el('div', { class: 'colour-choices' }, choices));
   });
 }
 
@@ -294,18 +285,27 @@ function rockPaperScissors(area, round, ctx) {
     ['paper', '✋', ctx.tr('paper')],
     ['scissors', '✌️', ctx.tr('scissors')],
   ];
+  const picks = [];
+  const slots = [0, 1, 2].map(() => el('span', { class: 'throw-slot' }, '?'));
   const buttons = throws.map(([choice, icon, label]) => {
     const button = el('button', { class: 'throw', type: 'button' }, el('span', { class: 'throw-icon' }, icon), el('span', {}, label));
     button.addEventListener('click', () => {
-      if (!ctx.alive()) return;
-      buttons.forEach((other) => { other.disabled = true; });
-      button.classList.add('picked');
-      area.querySelector('.throws').after(el('p', { class: 'caption' }, `${ctx.tr('youThrew')} ${icon} ${label}`));
-      ctx.submit({ choice });
+      if (!ctx.alive() || picks.length >= 3) return;
+      picks.push(choice);
+      slots[picks.length - 1].textContent = icon;
+      slots[picks.length - 1].classList.add('picked');
+      shake(button);
+      if (picks.length === 3) {
+        buttons.forEach((other) => { other.disabled = true; });
+        ctx.submit({ choices: picks });
+      }
     });
     return button;
   });
-  area.append(el('div', { class: 'throws' }, buttons));
+  area.append(
+    el('div', { class: 'throw-series' }, slots),
+    el('div', { class: 'throws' }, buttons),
+  );
 }
 
 function shortestPath(area, round, ctx) {

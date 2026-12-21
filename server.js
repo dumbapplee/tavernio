@@ -67,7 +67,8 @@ function createMatch(playerA, playerB, games) {
 function armRound(match) {
   const round = current(match);
   if (!round) return;
-  round.deadline = Date.now() + round.view.seconds * 1000 + 1500;
+  round.startsAt = Date.now() + 1800;
+  round.deadline = round.startsAt + round.view.seconds * 1000 + 800;
   for (const playerId of match.players) {
     if (players.get(playerId)?.bot) scheduleBot(match, playerId, round);
   }
@@ -78,7 +79,7 @@ function scheduleBot(match, botId, round) {
     if (current(match) !== round || match.phase !== 'play' || round.submissions[botId]) return;
     round.submissions[botId] = botSubmission(round);
     resolveIfReady(match);
-  }, 800 + Math.floor(Math.random() * 1100));
+  }, Math.max(300, round.startsAt - Date.now()) + 900 + Math.floor(Math.random() * 1300));
 }
 
 function resolveIfReady(match) {
@@ -134,6 +135,7 @@ function publicMatch(match, playerId) {
   const opponent = players.get(opponentId);
   const locale = playerLocale(playerId);
   const shared = {
+    serverNow: Date.now(),
     scores: match.scores,
     playerId,
     opponentName: opponent?.bot ? t(locale, 'houseName') : (opponent?.name || t(locale, 'guest')),
@@ -162,6 +164,9 @@ function publicMatch(match, playerId) {
     ...base,
     round: round ? viewFor(round, locale) : null,
     submitted: Boolean(round?.submissions[playerId]),
+    opponentSubmitted: Boolean(round?.submissions[opponentId]),
+    startsAt: round?.startsAt || 0,
+    deadline: round?.deadline || 0,
   };
 }
 
@@ -243,6 +248,9 @@ async function handleApi(req, res, url) {
     const match = player?.matchId ? matches.get(player.matchId) : null;
     const round = match ? current(match) : null;
     if (!round || match.phase !== 'play') return json(res, 404, { error: t(player?.locale || 'en', 'err.missing') });
+    if (Date.now() >= round.deadline || Date.now() < round.startsAt) {
+      return json(res, 409, { error: t(player.locale, 'err.busy') });
+    }
     if (round.submissions[player.id]) return json(res, 409, { error: t(player.locale, 'err.already') });
     const body = await readBody(req);
     body.locale = player.locale || 'en';

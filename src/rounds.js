@@ -39,6 +39,8 @@ function overlay(round, locale) {
   if (id === 'color-sequence') {
     view.colors = round.view.colors.map((color) => ({ ...color, name: t(locale, `color.${color.id}`) }));
   }
+  if (id === 'color-ghost') view.instruction = `${t(locale, 'remember')} ${t(locale, 'thisOne')}`;
+  if (id === 'rock-paper-scissors') view.instruction = '✊  ✋  ✌️  ·  3×';
   if (id === 'memory-pairs') {
     view.cards = round.view.cardIds.map((pair) => ({ pair, label: t(locale, `pair.${pair}`) }));
   }
@@ -129,9 +131,17 @@ const builders = {
       s: 48 + Math.floor(rng() * 42),
       l: 36 + Math.floor(rng() * 28),
     };
+    const palette = shuffle(rng, [
+      color,
+      { ...color, h: (color.h + 18) % 360 },
+      { ...color, h: (color.h + 342) % 360 },
+      { ...color, s: clamp(color.s - 16, 0, 100) },
+      { ...color, l: clamp(color.l + 13, 0, 100) },
+      { ...color, h: (color.h + 36) % 360, l: clamp(color.l - 8, 0, 100) },
+    ]);
     return {
-      view: { ...view, instruction: 'A cor fica dois segundos. Depois reconstrói-a com os controlos.', flash: color },
-      secret: color,
+      view: { ...view, instruction: 'Remember the colour, then pick the matching swatch.', flash: color, palette },
+      secret: { ...color, answerIndex: palette.indexOf(color) },
     };
   },
   'stop-on-target'(rng, view) {
@@ -251,6 +261,17 @@ function score(round, submission) {
     return { value: Math.max(0, elapsed), better: 'low', fact: { code: 'ms', n: elapsed } };
   }
   if (id === 'color-ghost') {
+    if (Number.isInteger(Number(submission.choice)) && round.view.palette) {
+      const choice = round.view.palette[Number(submission.choice)];
+      if (!choice) return miss('low');
+      const error = colorError(secret, choice);
+      const elapsed = clamp(Number(submission.elapsed) || 0, 0, 99999);
+      return {
+        value: error === 0 ? elapsed : 1000000 + error * 100 + elapsed,
+        better: 'low',
+        fact: { code: 'error', n: Math.round(error) },
+      };
+    }
     const guess = { h: Number(submission.h), s: Number(submission.s), l: Number(submission.l) };
     if ([guess.h, guess.s, guess.l].some((part) => !Number.isFinite(part))) return miss('low');
     const error = colorError(secret, guess);
@@ -333,16 +354,25 @@ export function decide(round, subA, subB, idA, idB) {
   if (id === 'rock-paper-scissors') {
     const names = { rock: 'rock', paper: 'paper', scissors: 'scissors' };
     const beats = { rock: 'scissors', paper: 'rock', scissors: 'paper' };
-    const choiceA = subA?.choice;
-    const choiceB = subB?.choice;
-    const played = (choice) => (names[choice] ? { code: 'rps', choice } : { code: 'miss' });
-    if (!names[choiceA] && !names[choiceB]) return finish(idA, idB, played(choiceA), played(choiceB), null, null);
-    if (!names[choiceA]) return finish(idA, idB, played(choiceA), played(choiceB), null, idB);
-    if (!names[choiceB]) return finish(idA, idB, played(choiceA), played(choiceB), null, idA);
-    let winnerId = null;
-    if (beats[choiceA] === choiceB) winnerId = idA;
-    if (beats[choiceB] === choiceA) winnerId = idB;
-    return finish(idA, idB, played(choiceA), played(choiceB), null, winnerId);
+    const series = (sub) => Array.isArray(sub?.choices) ? sub.choices.filter((choice) => names[choice]).slice(0, 3) : [sub?.choice].filter((choice) => names[choice]);
+    const choicesA = series(subA);
+    const choicesB = series(subB);
+    if (!choicesA.length || !choicesB.length) {
+      const factA = choicesA.length ? { code: 'fraction', n: choicesA.length, total: 3 } : { code: 'miss' };
+      const factB = choicesB.length ? { code: 'fraction', n: choicesB.length, total: 3 } : { code: 'miss' };
+      return finish(idA, idB, factA, factB, null, !choicesA.length && choicesB.length ? idB : choicesA.length && !choicesB.length ? idA : null);
+    }
+    const rounds = Math.max(choicesA.length, choicesB.length);
+    let winsA = 0;
+    let winsB = 0;
+    for (let index = 0; index < rounds; index += 1) {
+      const choiceA = choicesA[index];
+      const choiceB = choicesB[index];
+      if (beats[choiceA] === choiceB) winsA += 1;
+      if (beats[choiceB] === choiceA) winsB += 1;
+    }
+    const winnerId = winsA === winsB ? null : winsA > winsB ? idA : idB;
+    return finish(idA, idB, { code: 'fraction', n: winsA, total: rounds }, { code: 'fraction', n: winsB, total: rounds }, null, winnerId);
   }
 
   const left = score(round, subA);
@@ -366,10 +396,12 @@ export function botSubmission(round) {
       : { early: false, elapsedMs: 260 + Math.random() * 280 };
   }
   if (id === 'color-ghost') {
+    const palette = round.view.palette || [];
+    const pickCorrect = Math.random() < 0.68;
+    const fallback = Math.floor(Math.random() * palette.length);
     return {
-      h: (secret.h + wobble(26) + 360) % 360,
-      s: clamp(secret.s + wobble(16), 0, 100),
-      l: clamp(secret.l + wobble(12), 0, 100),
+      choice: pickCorrect ? secret.answerIndex : fallback,
+      elapsed: 1500 + Math.random() * 2200,
     };
   }
   if (id === 'spectrum') return { position: clamp(secret.at + wobble(14) + 7, 0, 100) };
@@ -389,7 +421,7 @@ export function botSubmission(round) {
       ? { text: secret.answers.en[0], elapsed: 2800 + Math.random() * 2500, locale: 'en' }
       : { text: 'pass', elapsed: 2000, locale: 'en' };
   }
-  if (id === 'rock-paper-scissors') return { choice: ['rock', 'paper', 'scissors'][Math.floor(Math.random() * 3)] };
+  if (id === 'rock-paper-scissors') return { choices: Array.from({ length: 3 }, () => ['rock', 'paper', 'scissors'][Math.floor(Math.random() * 3)]) };
   if (id === 'shortest-path') {
     if (Math.random() < 0.45) return { path: [round.view.start] };
     return { path: shortestPath(round.view.size, round.view.blocks, round.view.start, round.view.end) || [] };
