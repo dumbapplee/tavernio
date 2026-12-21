@@ -1,58 +1,105 @@
 <!doctype html>
-<html lang="pt">
+<html lang="en">
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <meta name="theme-color" content="#171411" />
-    <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' fill='%23171411'/%3E%3Crect x='6' y='6' width='20' height='20' fill='%23f3ecdf'/%3E%3C/svg%3E" />
+    <meta name="theme-color" content="#4a2416" />
+    <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%234a2416'/%3E%3Ctext y='24' x='5' font-size='20'%3E🍺%3C/text%3E%3C/svg%3E" />
     <title>Tavernio</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link href="https://fonts.googleapis.com/css2?family=Fredoka:wght@500;600;700&family=Lilita+One&display=swap" rel="stylesheet" />
     <link rel="stylesheet" href="/styles.css" />
   </head>
   <body>
+    <div class="tavern" aria-hidden="true">
+      <i class="lamp a"></i>
+      <i class="lamp b"></i>
+      <i class="lamp c"></i>
+      <i class="ember"></i>
+      <i class="ember d"></i>
+      <i class="ember e"></i>
+    </div>
     <div class="wrap">
-      <header>
-        <button class="logo" id="brand" type="button">Tavernio</button>
+      <header class="topbar">
+        <button class="brand" id="brand" type="button">
+          <span class="brand-mug" aria-hidden="true">🍺</span>
+          <span>Tavernio</span>
+        </button>
+        <div class="tools">
+          <label class="lang">
+            <span class="sr" id="langLabel">Language</span>
+            <select id="lang"></select>
+          </label>
+          <button class="icon-btn" id="sound" type="button" aria-pressed="true">🔊</button>
+        </div>
       </header>
 
       <section class="screen active" id="home">
-        <h1>Três rondas contra quem chegar.</h1>
-        <p>Cada partida sorteia três jogos curtos. Ganha quem levar mais rondas. O resultado fica num texto para copiares.</p>
-        <form class="sit" id="sit">
-          <label for="name">Nome</label>
-          <input id="name" maxlength="18" autocomplete="nickname" placeholder="o teu nome" />
-          <button class="primary" type="submit">Sentar à mesa</button>
-          <button class="link" id="house" type="button">Jogar contra a casa</button>
-        </form>
+        <div class="board">
+          <div class="mascot" aria-hidden="true">
+            <svg viewBox="0 0 180 150">
+              <ellipse cx="90" cy="138" rx="46" ry="8" fill="#2a140c" opacity=".25" />
+              <path d="M48 78c0-28 18-50 42-50s42 22 42 50v28H48z" fill="#f2c7a0" />
+              <path d="M46 46c8-28 80-28 88 2-18 8-70 8-88-2z" fill="#6b2a16" />
+              <path d="M58 42h64l-6 16H64z" fill="#f2a93b" />
+              <circle cx="74" cy="78" r="6" fill="#2a140c" />
+              <circle cx="106" cy="78" r="6" fill="#2a140c" />
+              <path d="M78 96c8 8 18 8 26 0" fill="none" stroke="#2a140c" stroke-width="4" stroke-linecap="round" />
+              <path d="M62 88c-16 8-18 28-6 36 10-12 18-16 22-14" fill="#8d4a28" />
+              <rect x="112" y="96" width="28" height="22" rx="6" fill="#f4d35e" stroke="#2a140c" stroke-width="3" />
+              <path d="M118 96c4-14 18-14 22 0" fill="none" stroke="#2a140c" stroke-width="3" />
+            </svg>
+          </div>
+          <p class="kicker" id="homeKicker">Tavernio</p>
+          <h1 id="homeTitle">Three rounds. One stranger. No mercy.</h1>
+          <p class="lede" id="homeLede"></p>
+          <form class="sit" id="sit">
+            <label for="name" id="nameLabel">Name</label>
+            <input id="name" maxlength="18" autocomplete="nickname" />
+            <button class="btn btn-go" id="sitBtn" type="submit">Sit down</button>
+            <button class="btn btn-gold" id="house" type="button">Play the house</button>
+          </form>
+        </div>
       </section>
 
       <section class="screen" id="queue">
-        <h1>À espera de alguém.</h1>
-        <p id="queueCopy">Se ninguém entrar, a casa senta-se.</p>
-        <button class="link" id="cancel" type="button">Cancelar</button>
+        <div class="board wait-board">
+          <div class="stools" aria-hidden="true"><span></span><span></span><span></span></div>
+          <h1 id="queueTitle">Holding your stool…</h1>
+          <p id="queueCopy"></p>
+          <button class="btn btn-ink" id="cancel" type="button">Leave</button>
+        </div>
       </section>
 
       <section class="screen" id="game">
-        <div class="scoreboard">
-          <p><span id="playerName">Tu</span> <b id="playerScore">0</b></p>
-          <p id="roundLabel">ronda 1 de 3</p>
-          <p class="opp"><b id="opponentScore">0</b> <span id="opponentName">—</span></p>
+        <div class="hud">
+          <div class="chip you">
+            <span id="playerName">You</span>
+            <b id="playerScore">0</b>
+          </div>
+          <div class="token" id="roundLabel">Round 1 of 3</div>
+          <div class="chip them">
+            <b id="opponentScore">0</b>
+            <span id="opponentName">—</span>
+          </div>
         </div>
         <div class="table">
-          <p class="instruction" id="instruction"></p>
+          <p class="banner" id="instruction"></p>
           <h2 id="gameTitle"></h2>
-          <div id="gameArea"></div>
+          <div id="gameArea" dir="ltr"></div>
           <p class="status-line" id="statusLine"></p>
         </div>
       </section>
 
       <section class="screen" id="result">
-        <div class="table result-sheet">
-          <p class="instruction" id="resultEyebrow"></p>
-          <h1 id="resultTitle">Empate</h1>
-          <p class="final-score"><b id="finalPlayer">0</b> – <b id="finalOpponent">0</b></p>
+        <div class="board result-board">
+          <p class="kicker" id="resultEyebrow"></p>
+          <h1 id="resultTitle">Draw</h1>
+          <p class="final-score"><b id="finalPlayer">0</b><i>–</i><b id="finalOpponent">0</b></p>
           <div id="roundResults"></div>
-          <button class="primary" id="share" type="button">Copiar resultado</button>
-          <button class="link" id="again" type="button">Outra mesa</button>
+          <button class="btn btn-go" id="share" type="button">Copy the score</button>
+          <button class="btn btn-gold" id="again" type="button">Another table</button>
         </div>
       </section>
     </div>

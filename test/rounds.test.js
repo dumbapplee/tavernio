@@ -1,7 +1,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { GAMES } from '../src/games.js';
-import { createRound, decide } from '../src/rounds.js';
+import { createRound, decide, viewFor } from '../src/rounds.js';
+import { answerHit } from '../src/fuzzy.js';
 
 function game(id) {
   return GAMES.find((entry) => entry.id === id);
@@ -21,7 +22,7 @@ test('stop target is part of the round the player sees, and the closer stop wins
   assert.ok(round.view.target >= 22 && round.view.target <= 78);
   const decision = decide(round, { position: round.secret.target + 1 }, { position: round.secret.target + 24 }, 'a', 'b');
   assert.equal(decision.winnerId, 'a');
-  assert.match(decision.targetLabel, /^marca /);
+  assert.match(decision.targetLabel, /^mark /);
 });
 
 test('quiz and spectrum do not send the hidden answer to the player', () => {
@@ -52,7 +53,23 @@ test('overbidding the secret value loses the auction', () => {
   round.secret.value = 50;
   const decision = decide(round, { bid: 80 }, { bid: 40 }, 'a', 'b');
   assert.equal(decision.winnerId, 'b');
-  assert.equal(decision.targetLabel, 'valor 50');
+  assert.equal(decision.targetLabel, 'value 50');
+});
+
+test('close spellings in the player language count, and the view hides the answers', () => {
+  assert.equal(answerHit('noitte', { en: ['night'], pt: ['noite'] }, 'pt'), true);
+  assert.equal(answerHit('noite', { en: ['night'], pt: ['noite'] }, 'pt'), true);
+  assert.equal(answerHit('night', { en: ['night'], pt: ['noite'] }, 'pt'), true);
+  assert.equal(answerHit('dia', { en: ['night'], pt: ['noite'] }, 'pt'), false);
+  assert.equal(answerHit('城堡', { zh: ['城堡'], en: ['castle'] }, 'zh'), true);
+  const round = createRound(game('emoji-puzzle'), 8);
+  round.secret.answers = { en: ['honey'], pt: ['mel'] };
+  const decision = decide(round, { text: 'mell', locale: 'pt' }, { text: 'banana', locale: 'pt' }, 'a', 'b');
+  assert.equal(decision.winnerId, 'a');
+  const view = viewFor(createRound(game('complete-word'), 12), 'pt');
+  assert.equal(view.answers, undefined);
+  assert.equal(JSON.stringify(view).includes('"answers"'), false);
+  assert.ok(view.pattern.includes('_'));
 });
 
 test('a jumped path does not beat a short valid path', () => {
@@ -65,5 +82,5 @@ test('a jumped path does not beat a short valid path', () => {
     'b',
   );
   assert.notEqual(valid.labels.b, '0 passos');
-  assert.equal(valid.labels.a, 'inválido');
+  assert.equal(valid.labels.a, 'invalid');
 });

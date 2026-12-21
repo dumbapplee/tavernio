@@ -1,51 +1,11 @@
 import { createRng } from './rng.js';
-
-const QUIZ = [
-  { prompt: 'Quanto é 7 × 8?', choices: ['54', '56', '64'], answer: 1 },
-  { prompt: 'Quantos minutos tem uma hora e meia?', choices: ['60', '90', '120'], answer: 1 },
-  { prompt: 'Qual destas letras é uma vogal?', choices: ['B', 'R', 'U'], answer: 2 },
-  { prompt: '2, 4, 8, 16, …', choices: ['18', '24', '32'], answer: 2 },
-  { prompt: 'Quantos lados tem um triângulo?', choices: ['3', '4', '5'], answer: 0 },
-  { prompt: 'Qual é o dobro de 25?', choices: ['40', '50', '75'], answer: 1 },
-  { prompt: 'Um ano bissexto tem quantos dias?', choices: ['365', '366', '364'], answer: 1 },
-  { prompt: '10 − 3 × 2 = ?', choices: ['14', '4', '7'], answer: 1 },
-];
+import { answerHit } from './fuzzy.js';
+import { COLOR_IDS, EMOJI, PAIR_IDS, QUIZ, SPECTRUM, WORDS } from './content.js';
+import { t } from '../public/copy.js';
+import { formatFact } from './labels.js';
 
 const SUMS = [
   [12, 19], [27, 15], [33, 18], [21, 24], [16, 37], [42, 13], [28, 29], [35, 17],
-];
-
-const WORDS = ['bacalhau', 'janela', 'morango', 'estrela', 'castelo', 'ventania', 'cachorro', 'montanha', 'laranja', 'sapato'];
-
-const EMOJI = [
-  { clue: '🌙⭐', answer: 'noite' },
-  { clue: '🌧️🌈', answer: 'arcoiris' },
-  { clue: '🐝🍯', answer: 'mel' },
-  { clue: '🔥🪵', answer: 'fogueira' },
-  { clue: '🎂🕯️', answer: 'aniversario' },
-  { clue: '🚢⚓', answer: 'porto' },
-  { clue: '📚👓', answer: 'leitura' },
-  { clue: '🧊🍋', answer: 'limonada' },
-];
-
-const SPECTRUM = [
-  { left: 'silêncio', right: 'barulho', word: 'biblioteca', at: 22 },
-  { left: 'frio', right: 'quente', word: 'sopa', at: 81 },
-  { left: 'lento', right: 'rápido', word: 'tartaruga', at: 12 },
-  { left: 'barato', right: 'caro', word: 'pão', at: 18 },
-  { left: 'pequeno', right: 'enorme', word: 'elefante', at: 86 },
-  { left: 'triste', right: 'feliz', word: 'segunda-feira', at: 28 },
-  { left: 'mole', right: 'duro', word: 'pão de ontem', at: 74 },
-  { left: 'cedo', right: 'tarde', word: 'meio-dia', at: 48 },
-];
-
-const PAIR_WORDS = ['SOL', 'MAR', 'PÃO', 'RIO', 'LUZ', 'MEL', 'VOZ', 'RÉ'];
-
-const COLORS = [
-  { name: 'vermelho', hex: '#b6402c' },
-  { name: 'azul', hex: '#2c5f86' },
-  { name: 'amarelo', hex: '#e0a03a' },
-  { name: 'verde', hex: '#2f7d55' },
 ];
 
 function clamp(n, min, max) {
@@ -66,10 +26,43 @@ function shuffle(rng, list) {
 }
 
 function maskWord(word, rng) {
-  return [...word].map((letter, index) => {
-    if (index === 0 || rng() < 0.4) return letter.toUpperCase();
+  const chars = [...word];
+  return chars.map((letter, index) => {
+    if (letter === ' ') return ' ';
+    if (chars.length > 1 && (index === 0 || rng() < 0.34)) return letter.toLocaleUpperCase();
     return '_';
   }).join(' ');
+}
+
+function overlay(round, locale) {
+  const id = round.view.id;
+  const view = {
+    name: t(locale, `game.${id}`),
+    instruction: t(locale, `how.${id}`),
+  };
+  if (id === 'color-sequence') {
+    view.colors = round.view.colors.map((color) => ({ ...color, name: t(locale, `color.${color.id}`) }));
+  }
+  if (id === 'memory-pairs') {
+    view.cards = round.view.cardIds.map((pair) => ({ pair, label: t(locale, `pair.${pair}`) }));
+  }
+  if (id === 'quick-quiz') view.prompt = t(locale, round.view.promptKey);
+  if (id === 'spectrum') {
+    const item = SPECTRUM.find((entry) => entry.id === round.view.spectrumId);
+    view.left = t(locale, `pole.${item.left}`);
+    view.right = t(locale, `pole.${item.right}`);
+    view.word = t(locale, `spec.${item.word}`);
+  }
+  if (id === 'complete-word') {
+    const word = (round.secret.answers[locale] || round.secret.answers.en)[0];
+    view.pattern = maskWord(word, createRng((round.seed ^ 0x51a7) >>> 0));
+    view.length = [...word].length;
+  }
+  return view;
+}
+
+export function viewFor(round, locale) {
+  return { ...round.view, ...overlay(round, locale || 'en') };
 }
 
 function neighbors(size, cell) {
@@ -167,12 +160,11 @@ const builders = {
     };
   },
   'color-sequence'(rng, view) {
-    const sequence = Array.from({ length: 4 }, () => Math.floor(rng() * COLORS.length));
+    const sequence = Array.from({ length: 4 }, () => Math.floor(rng() * COLOR_IDS.length));
     return {
       view: {
         ...view,
-        instruction: 'Vê a sequência. Quando acabar, repete-a pela mesma ordem.',
-        colors: COLORS,
+        colors: COLOR_IDS.map((color) => ({ ...color, name: color.id })),
         sequence,
       },
       secret: { sequence },
@@ -190,9 +182,9 @@ const builders = {
     };
   },
   'memory-pairs'(rng, view) {
-    const cards = shuffle(rng, [...PAIR_WORDS, ...PAIR_WORDS]);
+    const cardIds = shuffle(rng, [...PAIR_IDS, ...PAIR_IDS]);
     return {
-      view: { ...view, instruction: 'Abre duas cartas de cada vez. Quem encontrar mais pares leva.', cards },
+      view: { ...view, cardIds },
       secret: { pairs: 8 },
     };
   },
@@ -226,29 +218,29 @@ const builders = {
   'quick-quiz'(rng, view) {
     const question = pick(rng, QUIZ);
     return {
-      view: { ...view, instruction: 'Uma pergunta. Acertar depressa vale mais do que acertar devagar.', prompt: question.prompt, choices: question.choices },
+      view: { ...view, promptKey: question.prompt, choices: question.choices },
       secret: { answerIndex: question.answer, answer: question.choices[question.answer] },
     };
   },
   spectrum(rng, view) {
     const item = pick(rng, SPECTRUM);
     return {
-      view: { ...view, instruction: 'Marca onde esta palavra fica entre os dois extremos.', left: item.left, right: item.right, word: item.word },
-      secret: { at: item.at },
+      view: { ...view, spectrumId: item.id },
+      secret: { at: item.at, id: item.id },
     };
   },
   'complete-word'(rng, view) {
-    const answer = pick(rng, WORDS);
+    const item = pick(rng, WORDS);
     return {
-      view: { ...view, instruction: 'Completa a palavra. A primeira letra está dada.', pattern: maskWord(answer, rng), length: answer.length },
-      secret: { answer },
+      view: { ...view, wordId: item.id },
+      secret: { answers: item.answers, id: item.id },
     };
   },
   'emoji-puzzle'(rng, view) {
     const item = pick(rng, EMOJI);
     return {
-      view: { ...view, instruction: 'Escreve a palavra que isto representa.', clue: item.clue },
-      secret: { answer: item.answer },
+      view: { ...view, clue: item.clue, emojiId: item.id },
+      secret: { answers: item.answers, id: item.id },
     };
   },
   'rock-paper-scissors'(_rng, view) {
@@ -295,17 +287,19 @@ const builders = {
 export function createRound(game, seed) {
   const rng = createRng(seed >>> 0);
   const build = builders[game.id];
-  if (!build) throw new Error(`Jogo desconhecido: ${game.id}`);
+  if (!build) throw new Error(`Unknown game: ${game.id}`);
   const round = build(rng, { id: game.id, name: game.name, seconds: game.seconds });
+  round.seed = seed >>> 0;
   round.submissions = {};
   round.tracks = {};
   round.result = null;
   round.deadline = 0;
+  Object.assign(round.view, overlay(round, 'en'));
   return round;
 }
 
 function miss(better) {
-  return { value: better === 'low' ? 1e12 : -1e12, better, label: 'não jogou' };
+  return { value: better === 'low' ? 1e12 : -1e12, better, fact: { code: 'miss' } };
 }
 
 function betterOf(id) {
@@ -320,69 +314,69 @@ function score(round, submission) {
 
   if (id === 'stop-on-target') {
     const position = clamp(Number(submission.position), 0, 100);
-    return { value: Math.abs(position - secret.target), better: 'low', label: String(Math.round(position)) };
+    return { value: Math.abs(position - secret.target), better: 'low', fact: { code: 'number', n: Math.round(position) } };
   }
   if (id === 'blind-count') {
     const elapsed = Number(submission.elapsedMs);
     if (!Number.isFinite(elapsed)) return miss('low');
-    return { value: Math.abs(elapsed - secret.targetMs), better: 'low', label: secondsLabel(elapsed) };
+    return { value: Math.abs(elapsed - secret.targetMs), better: 'low', fact: { code: 'seconds', n: elapsed } };
   }
   if (id === 'red-light') {
-    if (submission.early) return { value: 1e9, better: 'low', label: 'cedo' };
+    if (submission.early) return { value: 1e9, better: 'low', fact: { code: 'early' } };
     const elapsed = Number(submission.elapsedMs);
     if (!Number.isFinite(elapsed)) return miss('low');
-    return { value: Math.max(0, elapsed), better: 'low', label: `${Math.round(elapsed)} ms` };
+    return { value: Math.max(0, elapsed), better: 'low', fact: { code: 'ms', n: elapsed } };
   }
   if (id === 'color-ghost') {
     const guess = { h: Number(submission.h), s: Number(submission.s), l: Number(submission.l) };
     if ([guess.h, guess.s, guess.l].some((part) => !Number.isFinite(part))) return miss('low');
     const error = colorError(secret, guess);
-    return { value: error, better: 'low', label: `erro ${Math.round(error)}` };
+    return { value: error, better: 'low', fact: { code: 'error', n: Math.round(error) } };
   }
   if (id === 'spectrum') {
     const position = clamp(Number(submission.position), 0, 100);
-    return { value: Math.abs(position - secret.at), better: 'low', label: String(Math.round(position)) };
+    return { value: Math.abs(position - secret.at), better: 'low', fact: { code: 'number', n: Math.round(position) } };
   }
   if (id === 'quick-quiz' || id === 'secret-sum') {
     const correct = Number(submission.choice) === secret.answerIndex;
     const elapsed = Number(submission.elapsed) || 0;
-    return { value: correct ? elapsed : 1e9, better: 'low', label: correct ? `${(elapsed / 1000).toFixed(2)}s` : 'errado' };
+    return { value: correct ? elapsed : 1e9, better: 'low', fact: correct ? { code: 'seconds', n: elapsed } : { code: 'wrong' } };
   }
   if (id === 'grid-memory') {
     const picked = new Set(submission.cells || []);
     const correct = round.view.cells.filter((cell) => picked.has(cell)).length;
-    return { value: correct, better: 'high', label: `${correct}/${round.view.cells.length}` };
+    return { value: correct, better: 'high', fact: { code: 'fraction', n: correct, total: round.view.cells.length } };
   }
   if (id === 'color-sequence') {
     const length = round.view.sequence.length;
     const correct = clamp(Number(submission.correct) || 0, 0, length);
     const elapsed = clamp(Number(submission.elapsed) || 0, 0, 99999);
-    return { value: correct * 100000 - elapsed, better: 'high', label: `${correct}/${length}` };
+    return { value: correct * 100000 - elapsed, better: 'high', fact: { code: 'fraction', n: correct, total: length } };
   }
   if (id === 'memory-pairs') {
     const pairs = clamp(Number(submission.pairs) || 0, 0, 8);
     const elapsed = clamp(Number(submission.elapsed) || 0, 0, 99999);
-    return { value: pairs * 100000 - elapsed, better: 'high', label: `${pairs} pares` };
+    return { value: pairs * 100000 - elapsed, better: 'high', fact: { code: 'pairs', n: pairs } };
   }
   if (id === 'count-objects') {
     const guess = Number(submission.guess);
     if (!Number.isFinite(guess)) return miss('low');
-    return { value: Math.abs(guess - secret.count), better: 'low', label: String(Math.round(guess)) };
+    return { value: Math.abs(guess - secret.count), better: 'low', fact: { code: 'number', n: Math.round(guess) } };
   }
   if (id === 'higher-lower') {
     const guesses = Number(submission.guesses) || 7;
-    if (!submission.found) return { value: 100 + guesses, better: 'low', label: 'não acertou' };
-    return { value: guesses, better: 'low', label: `${guesses} tentativas` };
+    if (!submission.found) return { value: 100 + guesses, better: 'low', fact: { code: 'notFound' } };
+    return { value: guesses, better: 'low', fact: { code: 'guesses', n: guesses } };
   }
   if (id === 'complete-word' || id === 'emoji-puzzle') {
-    const ok = norm(submission.text) === norm(secret.answer);
+    const ok = answerHit(submission.text, secret.answers, submission.locale || 'en');
     const elapsed = Number(submission.elapsed) || 0;
-    return { value: ok ? elapsed : 1e9, better: 'low', label: ok ? submission.text : 'errado' };
+    return { value: ok ? elapsed : 1e9, better: 'low', fact: ok ? { code: 'text', text: submission.text } : { code: 'wrong' } };
   }
   if (id === 'shortest-path') {
     const steps = pathSteps(round.view, submission.path);
-    if (steps == null) return { value: 1e9, better: 'low', label: 'inválido' };
-    return { value: steps, better: 'low', label: `${steps} passos` };
+    if (steps == null) return { value: 1e9, better: 'low', fact: { code: 'invalid' } };
+    return { value: steps, better: 'low', fact: { code: 'steps', n: steps } };
   }
   return miss(betterOf(id));
 }
@@ -405,42 +399,46 @@ function pathSteps(view, path) {
   return path.length - 1;
 }
 
-function targetLabel(round) {
+function targetFact(round) {
   const id = round.view.id;
-  if (id === 'stop-on-target') return `marca ${round.secret.target}`;
-  if (id === 'blind-count') return secondsLabel(round.secret.targetMs);
-  if (id === 'spectrum') return `${round.secret.at} · ${round.view.left} / ${round.view.right}`;
-  if (id === 'count-objects') return `${round.secret.count} pontos`;
-  if (id === 'higher-lower') return String(round.secret.number);
-  if (id === 'quick-quiz' || id === 'secret-sum') return String(round.secret.answer);
-  if (id === 'complete-word' || id === 'emoji-puzzle') return round.secret.answer;
-  if (id === 'blind-auction') return `valor ${round.secret.value}`;
-  if (id === 'color-ghost') return 'a cor mostrada';
+  if (id === 'stop-on-target') return { code: 'mark', n: round.secret.target };
+  if (id === 'blind-count') return { code: 'seconds', n: round.secret.targetMs };
+  if (id === 'spectrum') return { code: 'spectrum', id: round.secret.id, at: round.secret.at };
+  if (id === 'count-objects') return { code: 'dots', n: round.secret.count };
+  if (id === 'higher-lower') return { code: 'number', n: round.secret.number };
+  if (id === 'quick-quiz' || id === 'secret-sum') return { code: 'text', text: String(round.secret.answer) };
+  if (id === 'complete-word') return { code: 'word', id: round.secret.id };
+  if (id === 'emoji-puzzle') return { code: 'emoji', id: round.secret.id };
+  if (id === 'blind-auction') return { code: 'value', n: round.secret.value };
+  if (id === 'color-ghost') return { code: 'shown' };
   return null;
 }
 
-function finish(idA, idB, labelA, labelB, target, winnerId) {
+function finish(idA, idB, factA, factB, target, winnerId) {
   return {
     winnerId,
-    labels: { [idA]: labelA, [idB]: labelB },
-    targetLabel: target,
+    facts: { [idA]: factA, [idB]: factB },
+    target,
+    labels: { [idA]: formatFact(factA, 'en'), [idB]: formatFact(factB, 'en') },
+    targetLabel: target ? formatFact(target, 'en') : null,
   };
 }
 
 export function decide(round, subA, subB, idA, idB) {
   const id = round.view.id;
   if (id === 'rock-paper-scissors') {
-    const names = { rock: 'Pedra', paper: 'Papel', scissors: 'Tesoura' };
+    const names = { rock: 'rock', paper: 'paper', scissors: 'scissors' };
     const beats = { rock: 'scissors', paper: 'rock', scissors: 'paper' };
     const choiceA = subA?.choice;
     const choiceB = subB?.choice;
-    if (!names[choiceA] && !names[choiceB]) return finish(idA, idB, 'não jogou', 'não jogou', null, null);
-    if (!names[choiceA]) return finish(idA, idB, 'não jogou', names[choiceB], null, idB);
-    if (!names[choiceB]) return finish(idA, idB, names[choiceA], 'não jogou', null, idA);
+    const played = (choice) => (names[choice] ? { code: 'rps', choice } : { code: 'miss' });
+    if (!names[choiceA] && !names[choiceB]) return finish(idA, idB, played(choiceA), played(choiceB), null, null);
+    if (!names[choiceA]) return finish(idA, idB, played(choiceA), played(choiceB), null, idB);
+    if (!names[choiceB]) return finish(idA, idB, played(choiceA), played(choiceB), null, idA);
     let winnerId = null;
     if (beats[choiceA] === choiceB) winnerId = idA;
     if (beats[choiceB] === choiceA) winnerId = idB;
-    return finish(idA, idB, names[choiceA], names[choiceB], null, winnerId);
+    return finish(idA, idB, played(choiceA), played(choiceB), null, winnerId);
   }
 
   if (id === 'dice-duel' || id === 'high-cards') {
@@ -449,20 +447,20 @@ export function decide(round, subA, subB, idA, idB) {
     if (id === 'dice-duel') {
       const [diceA, diceB] = round.secret.rolls;
       const sum = (dice) => dice[0] + dice[1];
-      const labelA = played(subA) ? `${diceA[0]}+${diceA[1]} = ${sum(diceA)}` : 'não jogou';
-      const labelB = played(subB) ? `${diceB[0]}+${diceB[1]} = ${sum(diceB)}` : 'não jogou';
-      if (!played(subA)) return finish(idA, idB, labelA, labelB, null, idB);
-      if (!played(subB)) return finish(idA, idB, labelA, labelB, null, idA);
+      const factA = played(subA) ? { code: 'dice', a: diceA[0], b: diceA[1] } : { code: 'miss' };
+      const factB = played(subB) ? { code: 'dice', a: diceB[0], b: diceB[1] } : { code: 'miss' };
+      if (!played(subA)) return finish(idA, idB, factA, factB, null, idB);
+      if (!played(subB)) return finish(idA, idB, factA, factB, null, idA);
       const winnerId = sum(diceA) === sum(diceB) ? null : sum(diceA) > sum(diceB) ? idA : idB;
-      return finish(idA, idB, labelA, labelB, null, winnerId);
+      return finish(idA, idB, factA, factB, null, winnerId);
     }
     const [cardA, cardB] = round.secret.cards;
-    const labelA = played(subA) ? String(cardA) : 'não jogou';
-    const labelB = played(subB) ? String(cardB) : 'não jogou';
-    if (!played(subA)) return finish(idA, idB, labelA, labelB, null, idB);
-    if (!played(subB)) return finish(idA, idB, labelA, labelB, null, idA);
+    const factA = played(subA) ? { code: 'card', n: cardA } : { code: 'miss' };
+    const factB = played(subB) ? { code: 'card', n: cardB } : { code: 'miss' };
+    if (!played(subA)) return finish(idA, idB, factA, factB, null, idB);
+    if (!played(subB)) return finish(idA, idB, factA, factB, null, idA);
     const winnerId = cardA === cardB ? null : cardA > cardB ? idA : idB;
-    return finish(idA, idB, labelA, labelB, null, winnerId);
+    return finish(idA, idB, factA, factB, null, winnerId);
   }
 
   if (id === 'blind-auction') {
@@ -473,11 +471,11 @@ export function decide(round, subA, subB, idA, idB) {
     const profitA = subA?.miss ? -1e9 : profit(bidA, bidB);
     const profitB = subB?.miss ? -1e9 : profit(bidB, bidA);
     if (bidA != null && bidB != null && bidA === bidB) {
-      return finish(idA, idB, `oferta ${Math.round(bidA)}`, `oferta ${Math.round(bidB)}`, `valor ${value}`, null);
+      return finish(idA, idB, { code: 'offer', bid: Math.round(bidA) }, { code: 'offer', bid: Math.round(bidB) }, { code: 'value', n: value }, null);
     }
     const winnerId = profitA === profitB ? null : profitA > profitB ? idA : idB;
-    const label = (bid, gained) => (bid == null ? 'não jogou' : `oferta ${Math.round(bid)}, lucro ${Math.round(gained)}`);
-    return finish(idA, idB, label(bidA, profitA), label(bidB, profitB), `valor ${value}`, winnerId);
+    const fact = (bid, gained) => (bid == null ? { code: 'miss' } : { code: 'bid', bid: Math.round(bid), profit: Math.round(gained) });
+    return finish(idA, idB, fact(bidA, profitA), fact(bidB, profitB), { code: 'value', n: value }, winnerId);
   }
 
   const left = score(round, subA);
@@ -487,12 +485,12 @@ export function decide(round, subA, subB, idA, idB) {
     const leftWins = left.better === 'low' ? left.value < right.value : left.value > right.value;
     winnerId = leftWins ? idA : idB;
   }
-  return finish(idA, idB, left.label, right.label, targetLabel(round), winnerId);
+  return finish(idA, idB, left.fact, right.fact, targetFact(round), winnerId);
 }
 
 export function takeGuess(round, playerId, guess) {
   const number = Math.round(Number(guess));
-  if (!Number.isInteger(number) || number < 1 || number > 100) return { error: 'Escreve um número de 1 a 100.' };
+  if (!Number.isInteger(number) || number < 1 || number > 100) return { error: 'rangeError' };
   if (round.submissions[playerId]) {
     const count = round.tracks[playerId]?.guesses.length || 0;
     return { done: true, hint: 'exact', count, found: true };
@@ -546,8 +544,8 @@ export function botSubmission(round) {
   if (id === 'count-objects') return { guess: secret.count + Math.round(wobble(5)) };
   if (id === 'complete-word' || id === 'emoji-puzzle') {
     return Math.random() < 0.5
-      ? { text: secret.answer, elapsed: 2800 + Math.random() * 2500 }
-      : { text: 'passa', elapsed: 2000 };
+      ? { text: secret.answers.en[0], elapsed: 2800 + Math.random() * 2500, locale: 'en' }
+      : { text: 'pass', elapsed: 2000, locale: 'en' };
   }
   if (id === 'rock-paper-scissors') return { choice: ['rock', 'paper', 'scissors'][Math.floor(Math.random() * 3)] };
   if (id === 'dice-duel' || id === 'high-cards') return { ready: true };

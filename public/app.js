@@ -1,8 +1,12 @@
+import { LOCALES, dirFor, normalizeLocale, t } from '/copy.js';
+
 const $ = (selector) => document.querySelector(selector);
 const screens = [...document.querySelectorAll('.screen')];
 
 let playerId = null;
 let playerName = '';
+let locale = 'en';
+let soundOn = true;
 let polling = null;
 let lastKey = '';
 let latestMatch = null;
@@ -33,12 +37,82 @@ async function api(path, options = {}) {
     headers: { 'Content-Type': 'application/json', ...(options.headers || {}) },
   });
   const data = await response.json().catch(() => ({}));
-  if (!response.ok) throw new Error(data.error || 'Erro');
+  if (!response.ok) throw new Error(data.error || 'Error');
   return data;
 }
 
 function setStatus(text) {
   $('#statusLine').textContent = text || '';
+}
+
+function tr(key, vars) {
+  return t(locale, key, vars);
+}
+
+function applyChrome() {
+  document.documentElement.lang = locale;
+  document.documentElement.dir = dirFor(locale);
+  $('#langLabel').textContent = tr('language');
+  $('#homeTitle').textContent = tr('tagline');
+  $('#homeLede').textContent = tr('blurb');
+  $('#nameLabel').textContent = tr('name');
+  $('#name').placeholder = tr('namePh');
+  $('#sitBtn').textContent = tr('sit');
+  $('#house').textContent = tr('house');
+  $('#queueTitle').textContent = tr('waiting');
+  $('#cancel').textContent = tr('cancel');
+  $('#share').textContent = tr('copy');
+  $('#again').textContent = tr('again');
+  $('#sound').setAttribute('aria-label', soundOn ? tr('soundOn') : tr('soundOff'));
+  $('#sound').textContent = soundOn ? 'SFX' : 'OFF';
+}
+
+function savedLocale() {
+  try { return localStorage.getItem('tavernio-lang') || ''; } catch { return ''; }
+}
+
+function setLocale(next) {
+  locale = normalizeLocale(next);
+  try { localStorage.setItem('tavernio-lang', locale); } catch { /* ignore */ }
+  applyChrome();
+}
+
+function fillLanguages() {
+  const select = $('#lang');
+  select.replaceChildren(...LOCALES.map(([id, native]) => {
+    const option = el('option', { value: id }, native);
+    return option;
+  }));
+  select.value = locale;
+  select.addEventListener('change', () => setLocale(select.value));
+}
+
+function blip(freq = 520) {
+  if (!soundOn) return;
+  try {
+    const ctx = blip.ctx || new AudioContext();
+    blip.ctx = ctx;
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.frequency.value = freq;
+    gain.gain.value = 0.04;
+    osc.connect(gain).connect(ctx.destination);
+    osc.start();
+    gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.12);
+    osc.stop(ctx.currentTime + 0.13);
+  } catch { /* ignore */ }
+}
+
+function coins() {
+  const layer = el('div', { class: 'coins' });
+  for (let i = 0; i < 14; i += 1) {
+    const bit = el('i', {}, i % 2 ? '🪙' : '⭐');
+    bit.style.left = `${8 + Math.random() * 84}%`;
+    bit.style.animationDelay = `${Math.random() * 0.2}s`;
+    layer.append(bit);
+  }
+  document.body.append(layer);
+  setTimeout(() => layer.remove(), 1100);
 }
 
 function cleanup() {
@@ -98,9 +172,10 @@ function submit(value) {
   if (sent) return;
   sent = true;
   lock();
-  setStatus('À espera do outro.');
+  setStatus(tr('waitingOther'));
+  blip(440);
   api(`/api/submit/${playerId}`, { method: 'POST', body: JSON.stringify(value) }).catch((error) => {
-    if (!String(error.message).includes('submetida')) setStatus(error.message);
+    setStatus(error.message);
   });
 }
 
@@ -109,6 +184,16 @@ function savedName() {
 }
 
 $('#name').value = savedName();
+locale = normalizeLocale(savedLocale() || navigator.language);
+soundOn = localStorage.getItem('tavernio-sound') !== 'off';
+fillLanguages();
+applyChrome();
+$('#sound').addEventListener('click', () => {
+  soundOn = !soundOn;
+  try { localStorage.setItem('tavernio-sound', soundOn ? 'on' : 'off'); } catch { /* ignore */ }
+  applyChrome();
+  blip(660);
+});
 $('#sit').addEventListener('submit', (event) => {
   event.preventDefault();
   join(false);
@@ -126,13 +211,14 @@ async function leave() {
 
 async function join(bot) {
   if (polling) clearInterval(polling);
-  playerName = $('#name').value.trim().slice(0, 18) || 'Anónimo';
+  playerName = $('#name').value.trim().slice(0, 18) || tr('guest');
   try { localStorage.setItem('tavernio-name', playerName); } catch { /* ignore */ }
   show('queue');
-  $('#queueCopy').textContent = bot ? 'A casa está a sentar-se.' : 'Se ninguém entrar, a casa senta-se.';
+  $('#queueTitle').textContent = tr('waiting');
+  $('#queueCopy').textContent = bot ? tr('waitingBot') : tr('waitingHuman');
   lastKey = '';
   try {
-    const joined = await api('/api/join', { method: 'POST', body: JSON.stringify({ name: playerName, bot }) });
+    const joined = await api('/api/join', { method: 'POST', body: JSON.stringify({ name: playerName, bot, locale }) });
     playerId = joined.playerId;
     polling = setInterval(poll, 400);
   } catch (error) {
@@ -143,7 +229,7 @@ async function join(bot) {
 async function poll() {
   if (!playerId) return;
   try {
-    const match = await api(`/api/match/${playerId}`);
+    const match = await api(`/api/match/${playerId}?lang=${encodeURIComponent(locale)}`);
     if (match.status === 'queue') return;
     latestMatch = match;
     if (match.status === 'finished') {
@@ -163,7 +249,8 @@ function updateScores(match) {
   $('#playerScore').textContent = match.scores[playerId] || 0;
   const opponentId = Object.keys(match.scores).find((id) => id !== playerId);
   $('#opponentScore').textContent = match.scores[opponentId] || 0;
-  $('#roundLabel').textContent = `ronda ${match.roundIndex + 1} de ${match.roundCount}`;
+  $('#roundLabel').textContent = tr('round', { n: match.roundIndex + 1, total: match.roundCount });
+  $('#playerScore').parentElement.classList.toggle('bump', false);
 }
 
 function renderMatch(match) {
@@ -184,10 +271,10 @@ function renderMatch(match) {
     return;
   }
   if (match.submitted) {
-    $('#instruction').textContent = 'Já enviaste esta ronda.';
+    $('#instruction').textContent = tr('sent');
     $('#gameTitle').textContent = match.round?.name || '';
     $('#gameArea').replaceChildren();
-    setStatus('À espera do outro.');
+    setStatus(tr('waitingOther'));
     return;
   }
   renderRound(match.round, still);
@@ -227,11 +314,11 @@ function renderRound(round, alive) {
 function colorGhost(area, round, alive) {
   const swatch = el('div', { class: 'swatch' });
   swatch.style.background = `hsl(${round.flash.h} ${round.flash.s}% ${round.flash.l}%)`;
-  const caption = el('p', { class: 'note' }, 'Memoriza esta cor.');
+  const caption = el('p', { class: 'note' }, tr('remember'));
   area.append(swatch, caption);
   after(2000, alive, () => {
     swatch.remove();
-    caption.textContent = 'A cor desapareceu.';
+    caption.textContent = tr('gone');
     const preview = el('i', { class: 'preview' });
     const hue = el('input', { type: 'range', min: '0', max: '360', value: '0' });
     const sat = el('input', { type: 'range', min: '0', max: '100', value: '40' });
@@ -241,13 +328,13 @@ function colorGhost(area, round, alive) {
     };
     [hue, sat, light].forEach((input) => input.addEventListener('input', paint));
     paint();
-    const button = el('button', { class: 'slab', type: 'button' }, 'É esta');
+    const button = el('button', { class: 'slab', type: 'button' }, tr('thisOne'));
     button.addEventListener('click', () => submit({ h: Number(hue.value), s: Number(sat.value), l: Number(light.value) }));
     area.append(
-      el('div', { class: 'preview-row' }, preview, el('span', {}, 'a tua cor')),
-      el('label', { class: 'slider-row' }, el('span', {}, 'Matiz'), hue),
-      el('label', { class: 'slider-row' }, el('span', {}, 'Cor'), sat),
-      el('label', { class: 'slider-row' }, el('span', {}, 'Luz'), light),
+      el('div', { class: 'preview-row' }, preview, el('span', {}, tr('yourColor'))),
+      el('label', { class: 'slider-row' }, el('span', {}, tr('hue')), hue),
+      el('label', { class: 'slider-row' }, el('span', {}, tr('sat')), sat),
+      el('label', { class: 'slider-row' }, el('span', {}, tr('light')), light),
       button,
     );
   });
@@ -255,7 +342,7 @@ function colorGhost(area, round, alive) {
 
 function blindCount(area, round, alive) {
   const seconds = (round.targetMs / 1000).toFixed(3);
-  const readout = el('div', { class: 'target-block' }, el('span', {}, 'tempo a contar'), el('strong', {}, seconds), el('span', {}, 'segundos'));
+  const readout = el('div', { class: 'target-block' }, el('span', {}, tr('timeToCount')), el('strong', {}, seconds), el('span', {}, tr('seconds')));
   const button = el('button', { class: 'slab', type: 'button' }, '3');
   button.disabled = true;
   area.append(readout, button);
@@ -263,7 +350,7 @@ function blindCount(area, round, alive) {
   const arm = () => {
     if (!alive()) return;
     button.disabled = false;
-    button.textContent = 'Tocar';
+    button.textContent = tr('tap');
     start = performance.now();
   };
   after(700, alive, () => { button.textContent = '2'; });
@@ -273,7 +360,7 @@ function blindCount(area, round, alive) {
     if (!start || !alive()) return;
     const elapsed = performance.now() - start;
     readout.querySelector('strong').textContent = (elapsed / 1000).toFixed(3);
-    readout.querySelector('span').textContent = 'paraste aos';
+    readout.querySelector('span').textContent = tr('stoppedAt');
     submit({ elapsedMs: elapsed });
   };
   button.addEventListener('click', tap);
@@ -281,13 +368,13 @@ function blindCount(area, round, alive) {
 }
 
 function stopTarget(area, round, alive) {
-  const readout = el('div', { class: 'target-block' }, el('span', {}, 'marca visível'), el('strong', {}, String(round.target)));
+  const readout = el('div', { class: 'target-block' }, el('span', {}, tr('visibleMark')), el('strong', {}, String(round.target)));
   const lane = el('div', { class: 'lane' });
   const mark = el('div', { class: 'lane-mark' });
   mark.style.left = `${round.target}%`;
   const needle = el('div', { class: 'lane-needle' });
   lane.append(mark, needle);
-  const button = el('button', { class: 'slab', type: 'button' }, 'Parar');
+  const button = el('button', { class: 'slab', type: 'button' }, tr('stop'));
   area.append(readout, lane, button);
   let pos = 0;
   let dir = 1;
@@ -315,7 +402,7 @@ function stopTarget(area, round, alive) {
 }
 
 function redLight(area, round, alive) {
-  const pad = el('button', { class: 'lightpad wait', type: 'button' }, 'Espera');
+  const pad = el('button', { class: 'lightpad wait', type: 'button' }, tr('wait'));
   area.append(pad);
   const goAt = performance.now() + round.delayMs;
   let gone = 0;
@@ -327,7 +414,7 @@ function redLight(area, round, alive) {
     if (performance.now() >= goAt && !gone) {
       gone = performance.now();
       pad.classList.replace('wait', 'go');
-      pad.textContent = 'Já';
+      pad.textContent = tr('go');
     }
   }, 16);
   later(() => clearInterval(timer));
@@ -341,7 +428,7 @@ function redLight(area, round, alive) {
 }
 
 function colorSequence(area, round, alive) {
-  const note = el('p', { class: 'note' }, 'Olha.');
+  const note = el('p', { class: 'note' }, tr('look'));
   const keys = round.colors.map((color) => {
     const button = el('button', { class: 'color-key', type: 'button' }, color.name);
     button.style.background = color.hex;
@@ -353,7 +440,7 @@ function colorSequence(area, round, alive) {
   const play = (index) => {
     if (!alive()) return;
     if (index >= round.sequence.length) {
-      note.textContent = 'Repete.';
+      note.textContent = tr('repeat');
       keys.forEach((key) => { key.disabled = false; });
       return;
     }
@@ -381,9 +468,9 @@ function colorSequence(area, round, alive) {
 }
 
 function gridMemory(area, round, alive) {
-  const note = el('p', { class: 'note' }, `Memoriza ${round.count} casas.`);
+  const note = el('p', { class: 'note' }, tr('memorize', { n: round.count }));
   const picked = new Set();
-  const confirm = el('button', { class: 'slab', type: 'button' }, 'Confirmar');
+  const confirm = el('button', { class: 'slab', type: 'button' }, tr('confirm'));
   confirm.disabled = true;
   const buttons = Array.from({ length: 16 }, (_, index) => {
     const button = el('button', { class: round.cells.includes(index) ? 'cell on' : 'cell', type: 'button' });
@@ -392,7 +479,7 @@ function gridMemory(area, round, alive) {
   });
   area.append(note, el('div', { class: 'board' }, buttons));
   after(2400, alive, () => {
-    note.textContent = `Marca as ${round.count}. Podes desmarcar.`;
+    note.textContent = tr('markTiles', { n: round.count });
     buttons.forEach((button, index) => {
       button.className = 'cell';
       button.disabled = false;
@@ -414,13 +501,15 @@ function gridMemory(area, round, alive) {
 }
 
 function memoryPairs(area, round, alive) {
-  const note = el('p', { class: 'note' }, '0 pares');
+  const note = el('p', { class: 'note' }, tr('pairs', { n: 0 }));
   let open = [];
   let pairs = 0;
   let locked = false;
   const started = performance.now();
-  const buttons = round.cards.map((label, index) => {
-    const button = el('button', { class: 'card', type: 'button', 'data-index': String(index) }, '?');
+  const buttons = round.cards.map((card, index) => {
+    const label = card.label || card;
+    const pair = card.pair || label;
+    const button = el('button', { class: 'card', type: 'button', 'data-index': String(index), 'data-pair': pair }, '?');
     button.addEventListener('click', () => {
       if (locked || button.classList.contains('open') || button.classList.contains('gone')) return;
       button.textContent = label;
@@ -429,9 +518,9 @@ function memoryPairs(area, round, alive) {
       if (open.length < 2) return;
       const [first, second] = open;
       open = [];
-      if (round.cards[first.dataset.index] === round.cards[second.dataset.index]) {
+      if (first.dataset.pair === second.dataset.pair) {
         pairs += 1;
-        note.textContent = `${pairs} pares`;
+        note.textContent = tr('pairs', { n: pairs });
         first.classList.add('gone');
         second.classList.add('gone');
         if (pairs === 8) submit({ pairs, elapsed: performance.now() - started });
@@ -448,15 +537,15 @@ function memoryPairs(area, round, alive) {
     });
     return button;
   });
-  const done = el('button', { class: 'slab', type: 'button' }, 'Fechar ronda');
+  const done = el('button', { class: 'slab', type: 'button' }, tr('closeRound'));
   done.addEventListener('click', () => submit({ pairs, elapsed: performance.now() - started }));
   area.append(note, el('div', { class: 'cards' }, buttons), done);
 }
 
 async function higherLower(area, round, alive) {
-  const note = el('p', { class: 'note' }, `${round.maxGuesses} tentativas.`);
+  const note = el('p', { class: 'note' }, tr('tries', { n: round.maxGuesses }));
   const input = el('input', { type: 'number', min: '1', max: '100', inputmode: 'numeric', placeholder: '1–100' });
-  const button = el('button', { class: 'choice', type: 'button' }, 'Tentar');
+  const button = el('button', { class: 'choice', type: 'button' }, tr('try'));
   const log = el('ol', { class: 'guess-log' });
   area.append(note, el('div', { class: 'inline' }, input, button), log);
   input.focus();
@@ -466,15 +555,15 @@ async function higherLower(area, round, alive) {
     try {
       const result = await api(`/api/act/${playerId}`, { method: 'POST', body: JSON.stringify({ guess: input.value }) });
       if (!alive()) return;
-      const word = result.hint === 'higher' ? 'é maior' : result.hint === 'lower' ? 'é menor' : 'certo';
+      const word = result.hint === 'higher' ? tr('higher') : result.hint === 'lower' ? tr('lower') : tr('exact');
       log.append(el('li', {}, `${input.value} · ${word}`));
       note.textContent = result.done
-        ? (result.found ? `Acertaste em ${result.count}.` : 'Esgotaste as tentativas.')
-        : `${result.count} de ${round.maxGuesses}`;
+        ? (result.found ? tr('foundIn', { n: result.count }) : tr('outOfGuesses'))
+        : tr('ofTries', { n: result.count, max: round.maxGuesses });
       if (result.done) {
         sent = true;
         lock();
-        setStatus('À espera do outro.');
+        setStatus(tr('waitingOther'));
         return;
       }
       button.disabled = false;
@@ -515,19 +604,19 @@ function countObjects(area, round, alive) {
   area.append(box);
   after(2200, alive, () => {
     box.remove();
-    const input = el('input', { type: 'number', min: '0', inputmode: 'numeric', placeholder: 'quantos pontos?' });
-    const button = el('button', { class: 'slab', type: 'button' }, 'Confirmar');
+    const input = el('input', { type: 'number', min: '0', inputmode: 'numeric', placeholder: tr('howMany') });
+    const button = el('button', { class: 'slab', type: 'button' }, tr('confirm'));
     const send = () => submit({ guess: Number(input.value) });
     button.addEventListener('click', send);
     input.addEventListener('keydown', (event) => { if (event.key === 'Enter') send(); });
-    area.append(el('p', { class: 'note' }, 'Os pontos desapareceram.'), input, button);
+    area.append(el('p', { class: 'note' }, tr('dotsGone')), input, button);
     input.focus();
   });
 }
 
 function spectrum(area, round) {
   const input = el('input', { class: 'spectrum', type: 'range', min: '0', max: '100', value: '50' });
-  const button = el('button', { class: 'slab', type: 'button' }, 'Marcar');
+  const button = el('button', { class: 'slab', type: 'button' }, tr('mark'));
   button.addEventListener('click', () => submit({ position: Number(input.value) }));
   area.append(
     el('p', { class: 'prompt' }, round.word),
@@ -542,18 +631,19 @@ function wordEntry(area, round) {
   const clue = round.pattern
     ? el('p', { class: 'pattern' }, round.pattern)
     : el('p', { class: 'clue' }, round.clue);
-  const input = el('input', { type: 'text', autocomplete: 'off', placeholder: 'a palavra' });
-  const button = el('button', { class: 'slab', type: 'button' }, 'Enviar');
+  const input = el('input', { type: 'text', autocomplete: 'off', placeholder: tr('theWord'), lang: locale });
+  const button = el('button', { class: 'slab', type: 'button' }, tr('send'));
+  const hint = el('p', { class: 'note' }, tr('closeHint'));
   const send = () => submit({ text: input.value, elapsed: performance.now() - started });
   button.addEventListener('click', send);
   input.addEventListener('keydown', (event) => { if (event.key === 'Enter') send(); });
-  area.append(clue, input, button);
+  area.append(clue, hint, input, button);
   input.focus();
 }
 
 function rockPaperScissors(area) {
-  const names = [['rock', 'Pedra'], ['paper', 'Papel'], ['scissors', 'Tesoura']];
-  area.append(el('div', { class: 'choice-list' }, names.map(([choice, label]) => {
+  const names = [['rock', `✊ ${tr('rock')}`], ['paper', `✋ ${tr('paper')}`], ['scissors', `✌️ ${tr('scissors')}`]];
+  area.append(el('div', { class: 'choice-list wide' }, names.map(([choice, label]) => {
     const button = el('button', { class: 'choice', type: 'button' }, label);
     button.addEventListener('click', () => submit({ choice }));
     return button;
@@ -561,7 +651,7 @@ function rockPaperScissors(area) {
 }
 
 function readyRound(area, round) {
-  const button = el('button', { class: 'slab', type: 'button' }, round.id === 'dice-duel' ? 'Lançar os dados' : 'Virar a carta');
+  const button = el('button', { class: 'slab', type: 'button' }, round.id === 'dice-duel' ? tr('roll') : tr('flip'));
   button.addEventListener('click', () => submit({ ready: true }));
   area.append(button);
 }
@@ -570,13 +660,13 @@ function auction(area) {
   const readout = el('strong', { class: 'bid' }, '50');
   const input = el('input', { type: 'range', min: '0', max: '100', value: '50' });
   input.addEventListener('input', () => { readout.textContent = input.value; });
-  const button = el('button', { class: 'slab', type: 'button' }, 'Oferecer');
+  const button = el('button', { class: 'slab', type: 'button' }, tr('offer'));
   button.addEventListener('click', () => submit({ bid: Number(input.value) }));
-  area.append(el('span', { class: 'note' }, 'a tua oferta'), readout, input, button);
+  area.append(el('span', { class: 'note' }, tr('yourBid')), readout, input, button);
 }
 
 function shortestPath(area, round, alive) {
-  const note = el('p', { class: 'note' }, '0 passos');
+  const note = el('p', { class: 'note' }, tr('steps', { n: 0 }));
   const path = [round.start];
   const buttons = Array.from({ length: round.size * round.size }, (_, index) => el('button', { class: 'cell', type: 'button' }));
   const paint = () => {
@@ -598,7 +688,7 @@ function shortestPath(area, round, alive) {
         button.textContent = String(step);
       }
     });
-    note.textContent = `${Math.max(0, path.length - 1)} passos`;
+    note.textContent = tr('steps', { n: Math.max(0, path.length - 1) });
   };
   buttons.forEach((button, index) => button.addEventListener('click', () => {
     if (!alive() || round.blocks.includes(index)) return;
@@ -621,21 +711,22 @@ function shortestPath(area, round, alive) {
 }
 
 function unknown(area, round) {
-  area.append(el('p', {}, `Este jogo ainda não está na mesa: ${round.name}`));
+  area.append(el('p', {}, round.name || ''));
 }
 
 function renderReveal(match) {
   const rev = match.reveal;
-  const title = rev.outcome === 'you' ? 'Ganhaste a ronda' : rev.outcome === 'them' ? 'Perdeste a ronda' : 'Empate';
+  const title = rev.outcome === 'you' ? tr('wonRound') : rev.outcome === 'them' ? tr('lostRound') : tr('tieRound');
   $('#instruction').textContent = '';
   $('#gameTitle').textContent = rev.game;
   $('#gameArea').replaceChildren(
     el('p', { class: 'reveal-title' }, title),
-    el('div', { class: 'reveal-row' }, el('span', {}, 'Tu'), el('b', {}, rev.yours)),
+    el('div', { class: 'reveal-row' }, el('span', {}, tr('you')), el('b', {}, rev.yours)),
     el('div', { class: 'reveal-row' }, el('span', {}, match.opponentName), el('b', {}, rev.theirs)),
-    rev.target ? el('div', { class: 'reveal-row target' }, el('span', {}, 'Alvo'), el('b', {}, rev.target)) : null,
+    rev.target ? el('div', { class: 'reveal-row target' }, el('span', {}, tr('target')), el('b', {}, rev.target)) : null,
   );
-  setStatus('A próxima ronda começa já.');
+  setStatus(tr('next'));
+  blip(rev.outcome === 'you' ? 720 : 280);
 }
 
 function renderFinal(match) {
@@ -644,11 +735,14 @@ function renderFinal(match) {
   const opponentId = Object.keys(match.scores).find((id) => id !== playerId);
   const mine = match.scores[playerId] || 0;
   const theirs = match.scores[opponentId] || 0;
-  $('#resultTitle').textContent = mine > theirs ? 'Ganhaste' : mine < theirs ? 'Perdeste' : 'Empate';
-  $('#resultEyebrow').textContent = `contra ${match.opponentName}`;
+  $('#resultTitle').textContent = mine > theirs ? tr('youWon') : mine < theirs ? tr('youLost') : tr('draw');
+  $('#result').querySelector('.board').classList.toggle('win', mine > theirs);
+  $('#result').querySelector('.board').classList.toggle('lose', mine < theirs);
+  $('#resultEyebrow').textContent = tr('against', { name: match.opponentName });
+  if (mine > theirs) coins();
   $('#finalPlayer').textContent = mine;
   $('#finalOpponent').textContent = theirs;
-  const words = { you: 'ganhaste', them: 'perdeste', tie: 'empate' };
+  const words = { you: tr('shareWin'), them: tr('shareLose'), tie: tr('shareTie') };
   $('#roundResults').replaceChildren(...(match.history || []).map((row) => (
     el('div', { class: 'round-row' },
       el('div', {},
@@ -664,14 +758,14 @@ $('#share').addEventListener('click', async () => {
   const match = latestMatch;
   if (!match) return;
   const lines = (match.history || []).map((row) => {
-    const word = row.outcome === 'you' ? 'ganhei' : row.outcome === 'them' ? 'perdi' : 'empate';
+    const word = row.outcome === 'you' ? tr('shareWin') : row.outcome === 'them' ? tr('shareLose') : tr('shareTie');
     return `${row.name}: ${word}`;
   });
-  const text = [`Tavernio ${$('#finalPlayer').textContent}–${$('#finalOpponent').textContent} contra ${match.opponentName}`, ...lines].join('\n');
+  const text = [`Tavernio ${$('#finalPlayer').textContent}–${$('#finalOpponent').textContent} ${tr('against', { name: match.opponentName })}`, ...lines].join('\n');
   try {
     await navigator.clipboard.writeText(text);
-    $('#share').textContent = 'Copiado';
+    $('#share').textContent = tr('copied');
   } catch {
-    $('#share').textContent = 'Não deu para copiar';
+    $('#share').textContent = tr('copyFail');
   }
 });
