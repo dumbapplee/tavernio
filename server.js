@@ -4,7 +4,9 @@ import { extname, join, normalize } from 'node:path';
 import crypto from 'node:crypto';
 import { GAMES } from './src/games.js';
 import { drawGames } from './src/draw.js';
-import { botSubmission, createRound, decide, takeGuess } from './src/rounds.js';
+import { botSubmission, createRound, decide, takeGuess, viewFor } from './src/rounds.js';
+import { formatFact } from './src/labels.js';
+import { normalizeLocale, t } from './public/copy.js';
 
 const PORT = Number(process.env.PORT || 3000);
 const PUBLIC_DIR = join(process.cwd(), 'public');
@@ -139,13 +141,13 @@ function tick(match) {
   resolveIfReady(match);
 }
 
-function historyFor(match, playerId, opponentId) {
+function historyFor(match, playerId, opponentId, locale) {
   return match.rounds.filter((round) => round.result).map((round) => ({
-    name: round.view.name,
+    name: t(locale, `game.${round.view.id}`),
     outcome: round.result.winnerId == null ? 'tie' : round.result.winnerId === playerId ? 'you' : 'them',
-    yours: round.result.labels[playerId],
-    theirs: round.result.labels[opponentId],
-    target: round.result.targetLabel,
+    yours: formatFact(round.result.facts[playerId], locale),
+    theirs: formatFact(round.result.facts[opponentId], locale),
+    target: round.result.target ? formatFact(round.result.target, locale) : null,
   }));
 }
 
@@ -153,12 +155,13 @@ function publicMatch(match, playerId) {
   tick(match);
   const opponentId = match.players.find((entry) => entry !== playerId);
   const opponent = players.get(opponentId);
+  const locale = playerLocale(playerId);
   const shared = {
     scores: match.scores,
     playerId,
-    opponentName: opponent?.name || 'Oponente',
+    opponentName: opponent?.bot ? t(locale, 'houseName') : (opponent?.name || t(locale, 'guest')),
     roundCount: match.rounds.length,
-    history: historyFor(match, playerId, opponentId),
+    history: historyFor(match, playerId, opponentId, locale),
   };
   if (match.phase === 'done') return { ...shared, status: 'finished' };
 
@@ -169,17 +172,17 @@ function publicMatch(match, playerId) {
     return {
       ...base,
       reveal: {
-        game: round.view.name,
+        game: t(locale, `game.${round.view.id}`),
         outcome,
-        yours: round.result.labels[playerId],
-        theirs: round.result.labels[opponentId],
-        target: round.result.targetLabel,
+        yours: formatFact(round.result.facts[playerId], locale),
+        theirs: formatFact(round.result.facts[opponentId], locale),
+        target: round.result.target ? formatFact(round.result.target, locale) : null,
       },
     };
   }
   return {
     ...base,
-    round: round?.view || null,
+    round: round ? viewFor(round, locale) : null,
     submitted: Boolean(round?.submissions[playerId]),
   };
 }
@@ -202,25 +205,31 @@ function tryPair() {
   return true;
 }
 
+function playerLocale(playerId) {
+  return normalizeLocale(players.get(playerId)?.locale || 'en');
+}
+
 function seatBot(player) {
   if (player.matchId) return;
   const index = queue.indexOf(player.id);
   if (index !== -1) queue.splice(index, 1);
   clearTimeout(player.botTimer);
-  const bot = { id: id('b_'), name: 'A casa', bot: true, seen: Date.now() };
+  const bot = { id: id('b_'), name: 'The House', bot: true, seen: Date.now(), locale: 'en' };
   players.set(bot.id, bot);
   createMatch(player, bot, player.requested);
 }
 
-async function handleApi(req, res, pathname) {
+async function handleApi(req, res, url) {
+  const pathname = url.pathname;
   if (pathname === '/api/join' && req.method === 'POST') {
     const data = await readBody(req);
     const playerId = id('p_');
-    const name = String(data.name || 'Anónimo').trim().slice(0, 18) || 'Anónimo';
+    const locale = normalizeLocale(data.locale);
+    const name = String(data.name || '').trim().slice(0, 18) || t(locale, 'guest');
     const requested = Array.isArray(data.games)
       ? data.games.map((gameId) => GAMES.find((game) => game.id === gameId)).filter(Boolean).slice(0, 3)
       : [];
-    const player = { id: playerId, name, status: 'queue', matchId: null, seen: Date.now(), requested };
+    const player = { id: playerId, name, locale, status: 'queue', matchId: null, seen: Date.now(), requested };
     players.set(playerId, player);
     if (data.bot) seatBot(player);
     else {
@@ -242,11 +251,12 @@ async function handleApi(req, res, pathname) {
 
   if (pathname.startsWith('/api/match/') && req.method === 'GET') {
     const player = players.get(pathname.split('/').pop());
-    if (!player) return json(res, 404, { error: 'Jogador não encontrado' });
+    if (!player) return json(res, 404, { error: t('en', 'err.player') });
     player.seen = Date.now();
+    if (url.searchParams.get('lang')) player.locale = normalizeLocale(url.searchParams.get('lang'));
     if (!player.matchId) return json(res, 200, { status: 'queue' });
     const match = matches.get(player.matchId);
-    if (!match) return json(res, 404, { error: 'Partida não encontrada' });
+    if (!match) return json(res, 404, { error: t(player.locale, 'err.missing') });
     return json(res, 200, publicMatch(match, player.id));
   }
 
@@ -255,11 +265,11 @@ async function handleApi(req, res, pathname) {
     const match = player?.matchId ? matches.get(player.matchId) : null;
     const round = match ? current(match) : null;
     if (!round || match.phase !== 'play' || round.view.id !== 'higher-lower') {
-      return json(res, 409, { error: 'Ronda indisponível' });
+      return json(res, 409, { error: t(player?.locale || 'en', 'err.busy') });
     }
     const data = await readBody(req);
     const result = takeGuess(round, player.id, data.guess);
-    if (result.error) return json(res, 400, result);
+    if (result.error) return json(res, 400, { error: t(player.locale, result.error) });
     resolveIfReady(match);
     return json(res, 200, result);
   }
@@ -268,16 +278,18 @@ async function handleApi(req, res, pathname) {
     const player = players.get(pathname.split('/').pop());
     const match = player?.matchId ? matches.get(player.matchId) : null;
     const round = match ? current(match) : null;
-    if (!round || match.phase !== 'play') return json(res, 404, { error: 'Partida não encontrada' });
-    if (round.view.id === 'higher-lower') return json(res, 409, { error: 'Usa as tentativas' });
-    if (round.submissions[player.id]) return json(res, 409, { error: 'Ronda já submetida' });
-    round.submissions[player.id] = await readBody(req);
+    if (!round || match.phase !== 'play') return json(res, 404, { error: t(player?.locale || 'en', 'err.missing') });
+    if (round.view.id === 'higher-lower') return json(res, 409, { error: t(player.locale, 'err.guesses') });
+    if (round.submissions[player.id]) return json(res, 409, { error: t(player.locale, 'err.already') });
+    const body = await readBody(req);
+    body.locale = player.locale || 'en';
+    round.submissions[player.id] = body;
     resolveIfReady(match);
     return json(res, 200, publicMatch(match, player.id));
   }
 
   if (pathname === '/api/health') return json(res, 200, { ok: true, players: players.size, matches: matches.size });
-  return json(res, 404, { error: 'Endpoint não encontrado' });
+  return json(res, 404, { error: 'Not found' });
 }
 
 async function serveStatic(pathname, res) {
@@ -295,13 +307,13 @@ async function serveStatic(pathname, res) {
     });
     res.end(content);
   } catch {
-    json(res, 404, { error: 'Página não encontrada' });
+    json(res, 404, { error: 'Not found' });
   }
 }
 
 const server = http.createServer(async (req, res) => {
   const url = new URL(req.url, `http://${req.headers.host || 'localhost'}`);
-  if (url.pathname.startsWith('/api/')) return handleApi(req, res, url.pathname);
+  if (url.pathname.startsWith('/api/')) return handleApi(req, res, url);
   return serveStatic(url.pathname, res);
 });
 
