@@ -2,6 +2,7 @@ import { PACKS } from './packs.js';
 import { MORE } from './packs-more.js';
 import { REST } from './packs-rest.js';
 import { ALL_TAIL } from './packs-final.js';
+import { GAME_UI } from './packs-game.js';
 
 export const LOCALES = [
   ['en', 'English', 'ltr'],
@@ -266,3 +267,4 @@ export function hasPack(locale) {
 }
 
 for (const [id, strings] of Object.entries({ ...PACKS, ...MORE, ...REST, ...ALL_TAIL })) registerPack(id, strings);
+for (const [id, strings] of Object.entries(GAME_UI)) STRINGS[id] = { ...STRINGS[id], ...strings };

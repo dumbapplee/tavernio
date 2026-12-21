@@ -1,22 +1,14 @@
-// Mini-game catalogue. Each entry is a 1v1 round definition; `id` is stable and used in saved matches.
+// Catalogue of 1v1 rounds. `id` is stable and used in saved matches. Each game has a single clear goal and a fast loop.
 export const GAMES = [
   { id: 'color-ghost', name: 'Cor fantasma', category: 'reflexo', seconds: 12, implemented: true },
-  { id: 'blind-count', name: 'Contagem cega', category: 'reflexo', seconds: 14, implemented: true },
   { id: 'stop-on-target', name: 'Stop no alvo', category: 'reflexo', seconds: 10, implemented: true },
   { id: 'red-light', name: 'Reação ao vermelho', category: 'reflexo', seconds: 8, implemented: true },
   { id: 'color-sequence', name: 'Sequência de cores', category: 'memoria', seconds: 16, implemented: true },
-  { id: 'grid-memory', name: 'Grelha que desaparece', category: 'memoria', seconds: 12, implemented: true },
   { id: 'memory-pairs', name: 'Pares rápidos', category: 'memoria', seconds: 18, implemented: true },
-  { id: 'higher-lower', name: 'Maior ou menor', category: 'logica', seconds: 22, implemented: true },
-  { id: 'secret-sum', name: 'Soma secreta', category: 'logica', seconds: 8, implemented: true },
-  { id: 'count-objects', name: 'Acerta a quantidade', category: 'logica', seconds: 9, implemented: true },
   { id: 'quick-quiz', name: 'Quiz relâmpago', category: 'palavras', seconds: 9, implemented: true },
   { id: 'spectrum', name: 'Espectro', category: 'palavras', seconds: 12, implemented: true },
   { id: 'complete-word', name: 'Completa a palavra', category: 'palavras', seconds: 12, implemented: true },
   { id: 'emoji-puzzle', name: 'Emoji-puzzle', category: 'palavras', seconds: 12, implemented: true },
   { id: 'rock-paper-scissors', name: 'Pedra, papel, tesoura', category: 'sorte', seconds: 8, implemented: true },
-  { id: 'dice-duel', name: 'Duelo de dados', category: 'sorte', seconds: 7, implemented: true },
-  { id: 'high-cards', name: 'Cartas altas', category: 'sorte', seconds: 7, implemented: true },
-  { id: 'blind-auction', name: 'Leilão cego', category: 'sorte', seconds: 12, implemented: true },
   { id: 'shortest-path', name: 'Caminho mais curto', category: 'logica', seconds: 16, implemented: true },
 ];

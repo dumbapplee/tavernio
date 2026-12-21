@@ -4,7 +4,7 @@ import { extname, join, normalize } from 'node:path';
 import crypto from 'node:crypto';
 import { GAMES } from './src/games.js';
 import { drawGames } from './src/draw.js';
-import { botSubmission, createRound, decide, takeGuess, viewFor } from './src/rounds.js';
+import { botSubmission, createRound, decide, viewFor } from './src/rounds.js';
 import { formatFact } from './src/labels.js';
 import { normalizeLocale, t } from './public/copy.js';
 
@@ -36,9 +36,6 @@ async function readBody(req) {
   try { return JSON.parse(data || '{}'); } catch { return {}; }
 }
 
-function delay(ms) {
-  return new Promise((resolve) => setTimeout(resolve, ms));
-}
 
 function current(match) {
   return match.rounds[match.roundIndex] || null;
@@ -77,32 +74,11 @@ function armRound(match) {
 }
 
 function scheduleBot(match, botId, round) {
-  if (round.view.id === 'higher-lower') {
-    runBotGuesses(match, botId, round);
-    return;
-  }
   setTimeout(() => {
     if (current(match) !== round || match.phase !== 'play' || round.submissions[botId]) return;
     round.submissions[botId] = botSubmission(round);
     resolveIfReady(match);
   }, 800 + Math.floor(Math.random() * 1100));
-}
-
-async function runBotGuesses(match, botId, round) {
-  let low = 1;
-  let high = 100;
-  const sloppy = Math.random() < 0.75;
-  while (current(match) === round && match.phase === 'play' && !round.submissions[botId]) {
-    await delay(420);
-    if (current(match) !== round || match.phase !== 'play' || round.submissions[botId]) return;
-    let guess = Math.floor((low + high) / 2);
-    if (sloppy && Math.random() < 0.45) guess = low + Math.floor(Math.random() * (high - low + 1));
-    guess = Math.max(1, Math.min(100, guess));
-    const result = takeGuess(round, botId, guess);
-    if (result.hint === 'higher') low = Math.min(high, guess + 1);
-    if (result.hint === 'lower') high = Math.max(low, guess - 1);
-    resolveIfReady(match);
-  }
 }
 
 function resolveIfReady(match) {
@@ -143,6 +119,7 @@ function tick(match) {
 
 function historyFor(match, playerId, opponentId, locale) {
   return match.rounds.filter((round) => round.result).map((round) => ({
+    id: round.view.id,
     name: t(locale, `game.${round.view.id}`),
     outcome: round.result.winnerId == null ? 'tie' : round.result.winnerId === playerId ? 'you' : 'them',
     yours: formatFact(round.result.facts[playerId], locale),
@@ -172,6 +149,7 @@ function publicMatch(match, playerId) {
     return {
       ...base,
       reveal: {
+        id: round.view.id,
         game: t(locale, `game.${round.view.id}`),
         outcome,
         yours: formatFact(round.result.facts[playerId], locale),
@@ -260,26 +238,11 @@ async function handleApi(req, res, url) {
     return json(res, 200, publicMatch(match, player.id));
   }
 
-  if (pathname.startsWith('/api/act/') && req.method === 'POST') {
-    const player = players.get(pathname.split('/').pop());
-    const match = player?.matchId ? matches.get(player.matchId) : null;
-    const round = match ? current(match) : null;
-    if (!round || match.phase !== 'play' || round.view.id !== 'higher-lower') {
-      return json(res, 409, { error: t(player?.locale || 'en', 'err.busy') });
-    }
-    const data = await readBody(req);
-    const result = takeGuess(round, player.id, data.guess);
-    if (result.error) return json(res, 400, { error: t(player.locale, result.error) });
-    resolveIfReady(match);
-    return json(res, 200, result);
-  }
-
   if (pathname.startsWith('/api/submit/') && req.method === 'POST') {
     const player = players.get(pathname.split('/').pop());
     const match = player?.matchId ? matches.get(player.matchId) : null;
     const round = match ? current(match) : null;
     if (!round || match.phase !== 'play') return json(res, 404, { error: t(player?.locale || 'en', 'err.missing') });
-    if (round.view.id === 'higher-lower') return json(res, 409, { error: t(player.locale, 'err.guesses') });
     if (round.submissions[player.id]) return json(res, 409, { error: t(player.locale, 'err.already') });
     const body = await readBody(req);
     body.locale = player.locale || 'en';

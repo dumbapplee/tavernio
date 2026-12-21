@@ -34,9 +34,10 @@ test('quiz and spectrum do not send the hidden answer to the player', () => {
   assert.equal(decide(spectrum, { position: spectrum.secret.at }, { position: spectrum.secret.at + 30 }, 'a', 'b').winnerId, 'a');
 });
 
-test('a correct sum beats a faster wrong sum', () => {
-  const round = createRound(game('secret-sum'), 2);
-  const decision = decide(round, { choice: round.secret.answerIndex, elapsed: 1800 }, { choice: (round.secret.answerIndex + 1) % 3, elapsed: 200 }, 'a', 'b');
+test('a correct quiz answer beats a faster wrong one', () => {
+  const round = createRound(game('quick-quiz'), 2);
+  const wrong = (round.secret.answerIndex + 1) % round.view.choices.length;
+  const decision = decide(round, { choice: round.secret.answerIndex, elapsed: 1800 }, { choice: wrong, elapsed: 200 }, 'a', 'b');
   assert.equal(decision.winnerId, 'a');
   assert.equal(decision.targetLabel, String(round.secret.answer));
 });
@@ -46,14 +47,6 @@ test('hue wrap counts as close in color ghost', () => {
   round.secret = { h: 2, s: 60, l: 50 };
   const decision = decide(round, { h: 358, s: 60, l: 50 }, { h: 140, s: 60, l: 50 }, 'a', 'b');
   assert.equal(decision.winnerId, 'a');
-});
-
-test('overbidding the secret value loses the auction', () => {
-  const round = createRound(game('blind-auction'), 6);
-  round.secret.value = 50;
-  const decision = decide(round, { bid: 80 }, { bid: 40 }, 'a', 'b');
-  assert.equal(decision.winnerId, 'b');
-  assert.equal(decision.targetLabel, 'value 50');
 });
 
 test('close spellings in the player language count, and the view hides the answers', () => {
