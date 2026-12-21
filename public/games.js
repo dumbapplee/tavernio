@@ -187,6 +187,11 @@ function memoryPairs(area, round, ctx) {
   let pairs = 0;
   let locked = false;
   const started = performance.now();
+  const clock = el('span', { class: 'clock' }, '0.0s');
+  const tick = setInterval(() => {
+    clock.textContent = `${((performance.now() - started) / 1000).toFixed(1)}s`;
+  }, 100);
+  ctx.later(() => clearInterval(tick));
   const cards = round.cards.map((card, index) => {
     const label = card.label || card;
     const pair = card.pair || label;
@@ -219,7 +224,7 @@ function memoryPairs(area, round, ctx) {
   });
   const done = el('button', { class: 'cta', type: 'button' }, ctx.tr('closeRound'));
   done.addEventListener('click', () => ctx.submit({ pairs, elapsed: performance.now() - started }));
-  area.append(note, el('div', { class: 'cards' }, cards), done);
+  area.append(el('div', { class: 'pair-meta' }, note, clock), el('div', { class: 'cards' }, cards), done);
 }
 
 function choiceQuestion(area, round, ctx) {

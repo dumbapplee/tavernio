@@ -244,6 +244,17 @@ function updateScores(match) {
   if (theirs > shownScores.theirs) bump($('#opponentScore').closest('.chip'));
   shownScores = { mine, theirs };
   $('#roundLabel').textContent = tr('round', { n: match.roundIndex + 1, total: match.roundCount });
+  renderPips(match);
+}
+
+function renderPips(match) {
+  const history = match.history || [];
+  const pips = Array.from({ length: match.roundCount }, (_, index) => {
+    const row = history[index];
+    if (row) return el('i', { class: `pip ${row.outcome}` });
+    return el('i', { class: index === match.roundIndex ? 'pip now' : 'pip' });
+  });
+  $('#pips').replaceChildren(...pips);
 }
 
 function bump(node) {
@@ -325,6 +336,7 @@ function renderFinal(match) {
   $('#resultTitle').textContent = mine > theirs ? tr('youWon') : mine < theirs ? tr('youLost') : tr('draw');
   board.classList.toggle('win', mine > theirs);
   board.classList.toggle('lose', mine < theirs);
+  $('#verdict').textContent = mine > theirs ? '🏆' : mine < theirs ? '💀' : '🤝';
   $('#resultEyebrow').textContent = tr('against', { name: match.opponentName });
   if (mine > theirs) confetti();
   $('#finalPlayer').textContent = mine;
